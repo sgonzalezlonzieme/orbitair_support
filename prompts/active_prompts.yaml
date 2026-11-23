@@ -1,0 +1,4 @@
+# Selección compartida por OpenAI, Gemini y el runner de evals.
+input_moderation: version_8_23_11.yaml
+input_question: version_11_23_11.yaml
+output: version_8_23_11.yaml
