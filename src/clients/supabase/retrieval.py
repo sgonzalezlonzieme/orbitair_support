@@ -21,6 +21,7 @@ join public.metadata m on m.id = c.metadata
 where m.embedding_provider = %(provider)s
   and m.embedding_model = %(model)s
   and m.embedding_model_version is null
+  and m.active
 order by cosine_distance, c.id
 limit %(limit)s
 """

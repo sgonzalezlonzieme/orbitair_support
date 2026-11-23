@@ -120,6 +120,9 @@ class EvalRunnerTests(unittest.TestCase):
             self.assertEqual(summary["hit_rate"], 1.0)
             self.assertEqual(summary["mean_recall"], 0.5)
             self.assertEqual(summary["passed"], 0)
+            self.assertIn("mean_duration_ms", summary)
+            self.assertIn("duration_ms", json.loads(results))
+            self.assertIn("mean_duration_ms", (run_path / "comparison.csv").read_text())
             self.assertNotIn(case["input"], results)
 
     def test_invalid_options_do_not_initialize_client(self):

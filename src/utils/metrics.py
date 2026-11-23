@@ -84,7 +84,7 @@ def _readable_metrics(record):
         "tokens_entrada": tokens(record["prompt_tokens"]),
         "tokens_salida": tokens(record["completion_tokens"]),
         "tokens_totales": tokens(record["total_tokens"]),
-        "duracion": f"{record['latency_s']:.3f} segundos",
+        "duracion": f"{record['latency_ms']} ms",
         "costo_estimado": "No disponible" if cost is None else "USD " + format(Decimal(str(cost)), "f"),
     }
 
@@ -117,6 +117,7 @@ def _prompt_metadata(stage, instructions):
 
 def _persist_metrics(record, stage, *, instructions=None):
     record = {**_prompt_metadata(stage, instructions), **record}
+    record["latency_ms"] = round(record["latency_s"] * 1000)
     capture_usage(record)
     record["readable"] = _readable_metrics(record)
     append_metric(STAGE_FILES[stage], record)

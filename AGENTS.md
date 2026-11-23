@@ -31,6 +31,64 @@ with `task_type`, reviewed `result`, and request-local usage `metadata`. If any
 stage fails, never display an unreviewed draft. Diagnostics go to stderr and
 must avoid exposing tickets, responses, or credentials.
 
+## Setup and first run
+
+Run commands from the repository root. Use Python 3.10 or later and install
+the dependencies in a virtual environment. Copy the environment template
+when `.env` is missing.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+cp -n .env.example .env
+```
+
+On Windows PowerShell use `py -m venv .venv`,
+`.\.venv\Scripts\Activate.ps1` and `Copy-Item .env.example .env` when
+`.env` is missing. After activation, `python` uses the virtual environment.
+See [README setup](README.md#setup) for more platform details.
+
+- Configure `LLM_PROVIDER` and the corresponding `OPENAI_API_KEY` or
+  `GEMINI_API_KEY` in the root `.env`. Test the CLI with
+  `python src/main.py "Me cobraron dos veces el pasaje."`.
+- RAG defaults to off. Indexing and live retrieval need `OPENAI_API_KEY`
+  for embeddings even when Gemini handles ticket generation. They also need
+  `SUPABASE_DB_URL`, the PostgreSQL connection URI for the intended project.
+  Keep `.env` and connection credentials out of Git.
+
+## Corpus indexing and RAG
+
+1. Apply any pending SQL files in [supabase/migrations](supabase/migrations)
+   in timestamp order before indexing. The schema uses `pgvector` and links
+   `public.chunks.metadata` to `public.metadata.id`. Retrieval only searches
+   rows where `metadata.active` is true.
+2. Preview the index from the project root using the dry run below. The
+   three Markdown policies currently produce 90 fragments. The preview
+   makes zero API calls and zero database connections.
+3. Run the live indexer to populate a new schema or refresh the current
+   policies. It uses OpenAI `text-embedding-3-small` at 1536 dimensions.
+   A repeat run reuses unchanged embeddings and marks replaced or obsolete
+   versions inactive for documents in that run. The historical text and
+   vectors remain stored.
+4. Set `RAG_ENABLED=true` and optionally `RAG_TOP_K` in `.env` to search
+   the populated index after input moderation. The default top-k is five.
+   Inspect `metrics/retrieval.jsonl` for retrieval counts, cosine scores,
+   source references, and latency in milliseconds.
+
+```bash
+python scripts/index_corpus.py --dry-run
+python scripts/index_corpus.py
+python src/main.py "¿Puedo llevar equipaje de mano con tarifa Lite?"
+python evals/runner.py --local-security
+python evals/runner.py --retrieval --top-k 5
+```
+
+Live indexing sends changed fragments to OpenAI and writes to Supabase.
+The ticket command makes provider calls. The retrieval eval sends labeled
+questions to OpenAI and reads the shared index. The local security eval
+runs offline. See [README corpus indexing](README.md#corpus-indexing).
+
 ## Naming convention
 
 - Separate words in project filenames and directories with underscores (`_`).
@@ -41,16 +99,23 @@ must avoid exposing tickets, responses, or credentials.
 
 - `src/clients/` contains provider adapters, fallback, retries, and rate limiting.
 - `src/services/ticket_service.py` coordinates the three stages.
+- `scripts/index_corpus.py` reads `corpus/` and starts indexing.
+  `src/clients/supabase/` owns index writes and similarity queries,
+  `src/clients/openai/embeddings.py` owns the embedding configuration,
+  and `src/services/retrieval_service.py` coordinates query-time retrieval.
 - `src/entities/` contains data contracts and request/response models.
 - `prompts/` contains versioned instructions. `src/clients/prompts.py` selects
   the active versions.
 - `pricing/` contains provider prices. `openai.json` and `gemini.json` support
   cost estimates when verified rates exist for the exact model.
 - `metrics/` contains shared per-stage JSONL records for OpenAI and Gemini,
-  including provider, model, tokens, latency, and estimated cost (null when
+  including provider, model, tokens, latency in milliseconds, and estimated cost (null when
   pricing is unavailable). `src/utils/file_lock.py` selects exclusive locking
   through `os.name`, using `fcntl` on macOS/Linux and `msvcrt` on Windows.
   Preserve concurrent-write protection and lock release on errors.
+- Report new latency metrics and readable durations in milliseconds. Keep
+  existing seconds fields available for consumers and preserve historical
+  records. Eval reports use `duration_ms` and `mean_duration_ms`.
 - `tests/` contains unit and integration tests with mocked APIs.
 - Keep all eval cases in `evals/data_set.jsonl`, with `id` and `stage` fields.
   Create separate per-stage datasets only at the user's request.
@@ -142,6 +207,9 @@ requests require separate evaluation.
 
 - Update `CHANGELOG.md` for every project change, including code, prompts,
   configuration, tests, and documentation.
+- Update the relevant setup and command sections in `AGENTS.md` and
+  `README.md` when an entry point, dependency, environment variable,
+  database prerequisite, or onboarding step changes.
 - Record changes under the current date in `YYYY-MM-DD` format, newest dates
   first. Use existing categories where appropriate.
 - Briefly describe the change and its effect. Do not invent historical changes

@@ -28,6 +28,8 @@ class RetrievalTests(unittest.TestCase):
         self.assertEqual(record["matches"][0]["cosine_distance"], 0.25)
         self.assertEqual(record["matches"][0]["cosine_similarity"], 0.75)
         self.assertIsNotNone(record["search_latency_s"])
+        for field in ("latency", "embedding_latency", "search_latency"):
+            self.assertEqual(record[f"{field}_ms"], round(record[f"{field}_s"] * 1000))
         self.assertNotIn("Texto privado", raw)
         self.assertNotIn("Texto del corpus", raw)
 

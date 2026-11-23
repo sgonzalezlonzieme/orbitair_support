@@ -107,7 +107,10 @@ interpreter in the current terminal.
 | Variable | Purpose |
 | --- | --- |
 | `LLM_PROVIDER` | `open_ai` (default) or `gemini`; selects the primary provider. |
-| `OPENAI_API_KEY` | Required when OpenAI is used, as primary or backup. |
+| `OPENAI_API_KEY` | Required for OpenAI model calls and for corpus or ticket embeddings, including when Gemini handles ticket generation. |
+| `SUPABASE_DB_URL` | PostgreSQL connection URI for corpus indexing and retrieval. |
+| `RAG_ENABLED` | Set to `true` to enable retrieval in the ticket CLI. Defaults to `false`. |
+| `RAG_TOP_K` | Positive number of chunks to request per ticket. Defaults to `5`. |
 | `OPENAI_MODEL` | OpenAI model; the example uses `gpt-6-luna`. |
 | `OPENAI_TEMPERATURE` | Required setting; omitted from requests to `gpt-6-luna`. |
 | `OPENAI_MAX_OUTPUT_TOKENS` | Positive token limit for each OpenAI request. |
@@ -155,8 +158,24 @@ stderr, allowing stdout to be redirected to a JSON file.
 
 ## Corpus indexing
 
+### Prepare Supabase
+
+Run any pending [Supabase migrations](supabase/migrations) in timestamp order.
+For a fresh project, start with the initial schema in the SQL Editor. The
+migrations enable `pgvector`, create `public.metadata` and `public.chunks`,
+enable row-level security, and add the `metadata.active` column.
+
+Open **Connect** and get the PostgreSQL connection URI for that project. Use
+the session pooler on an IPv4-only network. Fill in the database password,
+URL-encode any reserved characters, and save the URI as `SUPABASE_DB_URL` in
+`.env`. The indexer needs read, insert, and update access to both tables.
+Retrieval uses a read-only transaction and needs access to read both tables.
+
+### Preview and index
+
 Run the preview from the project root. It lists the planned chunks without
-calling OpenAI or connecting to Supabase.
+calling OpenAI or connecting to Supabase. The checked-in corpus currently
+produces 90 fragments.
 
 ```bash
 .venv/bin/python scripts/index_corpus.py --dry-run
@@ -174,21 +193,28 @@ The script reads the numbered Markdown sections in `corpus/`, keeping each
 section's tables and lists together. It embeds the text and heading path with
 `text-embedding-3-small` at 1536 dimensions. Each chunk ID combines the
 document code and section number. Reindexing reuses vectors when the text and
-embedding configuration match. The same transaction updates the two tables and
-removes obsolete chunks for the documents present in this run and the same
-chunking strategy.
+embedding configuration match. Replaced or obsolete versions are marked
+`metadata.active = false` and keep their text and vectors. The replacement
+gets its own metadata row and retains the stable chunk ID. Historical IDs have
+the original ID followed by `::retired::` and their metadata UUID. The
+indexer retires old versions and writes replacements in a single transaction.
 
 ### Ticket retrieval and metrics
 
 Set `RAG_ENABLED=true` in `.env` to enable corpus retrieval after the input
 guardrail accepts a ticket. `RAG_TOP_K` sets the requested number of results
 and defaults to five. Retrieval uses the OpenAI embedding model selected for
-the corpus and a read-only cosine search in Supabase. Matching text and
+the corpus and a read-only cosine search over active chunks in Supabase. Matching text and
 source references are added to the input of response generation.
+
+```bash
+python src/main.py "¿Puedo llevar equipaje de mano con tarifa Lite?"
+```
 
 Each search attempt appends a record to `metrics/retrieval.jsonl` with the
 requested and returned counts, embedding model, status, total latency, and
-separate embedding and search latencies when available. Each match includes
+separate embedding and search latencies when available. Latency fields are
+available in milliseconds (`*_ms`) and seconds (`*_s`). Each match includes
 its rank, chunk and document identifiers, section, position, cosine distance,
 and cosine similarity (`1 - distance`). Scores rank candidates and do not
 guarantee relevance. Records omit ticket text, corpus excerpts, and vectors.
@@ -315,7 +341,7 @@ support result. The model-generated stage contracts and prompts are unchanged.
 
 `metadata.responses` identifies each recorded provider response by stage,
 provider, actual model, prompt version, file and SHA-256 hash, input/output/total
-tokens, latency in seconds and estimated USD cost. Parsing retries and fallback
+tokens, latency in milliseconds and estimated USD cost. Parsing retries and fallback
 responses are retained in order, even when their generated text was invalid.
 Tickets, drafts, credentials and raw API payloads are excluded.
 
@@ -618,7 +644,7 @@ for one run, or choose a results directory.
 
 Results are saved under `metrics/eval_runs/<UTC_timestamp>/`.
 New runs include `comparison.csv` with per-variant accuracy (classification),
-pass/valid rates, mean latency, token totals and estimated cost. Case records
+pass/valid rates, mean latency in milliseconds, token totals and estimated cost. Case records
 include dataset IDs and request-local usage. Unknown totals remain null.
 
 To compare versions and preserve content-free reports in a Git-visible folder:
@@ -653,13 +679,13 @@ classification, output review, and eval calls. Each stage uses its own file:
 `input_moderation.jsonl` (input guardrail), `input_question.jsonl` (classification and response),
 and `output_moderation.jsonl` (output guardrail). Existing lines are preserved.
 Records contain UTC `timestamp`, `provider` (`openai` or `gemini`), returned `model`, `prompt_tokens`,
-`completion_tokens`, `total_tokens`, `latency_s`, and estimated `cost_usd`.
+`completion_tokens`, `total_tokens`, `latency_ms`, and estimated `cost_usd`.
 No ticket text, credentials, or response text is stored here.
 
 The field guide explains units and examples. New records include `readable`
-with Spanish labels, duration in seconds, and an explicit USD cost. The original
-fields remain numeric. `cost_usd` uses decimal notation and `latency_s` uses
-three decimal places. Records begin with `system_prompt`, containing `stage`
+with Spanish labels, duration in milliseconds, and an explicit USD cost.
+`cost_usd` uses decimal notation. The seconds field `latency_s` remains for
+existing readers. Records begin with `system_prompt`, containing `stage`
 and `version` (the filename without `.yaml`). They also include `prompt_file`
 and `prompt_sha256`, based on the actual instructions sent, including eval
 variants. If a unique file cannot be identified, its path is null and the hash

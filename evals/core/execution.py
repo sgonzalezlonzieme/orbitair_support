@@ -51,6 +51,7 @@ def run_variant(client, stage, prompt, instructions, cases, sink, *, provider="o
             "stage": stage, "prompt": prompt, "case_index": index,
             "case_id": case.get("id"), "metadata": usage.model_dump(),
             "valid": valid, "passed": passed, "error": error,
+            "duration_ms": round(duration * 1000, 3),
             "duration_seconds": round(duration, 4),
         }, ensure_ascii=False) + "\n")
         sink.flush()
@@ -69,6 +70,7 @@ def run_variant(client, stage, prompt, instructions, cases, sink, *, provider="o
         "prompt_sha256": hashlib.sha256(instructions.encode()).hexdigest(),
         **dict(counts), "pass_rate": counts["passed"] / counts["total"],
         "valid_rate": counts["valid"] / counts["total"],
+        "mean_duration_ms": round(elapsed * 1000 / counts["total"], 3),
         "mean_duration_seconds": elapsed / counts["total"],
     }
 

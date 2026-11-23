@@ -156,12 +156,12 @@ class OpenAIClient(LLMClient):
         usage = parsed.usage
         logger.info(
             "OpenAI response\n"
-            "Status: %s | Model: %s | Duration: %.2f s\n"
+            "Status: %s | Model: %s | Duration: %.0f ms\n"
             "ID: %s\n"
             "Tokens — input: %s | output: %s | reasoning: %s | total: %s",
             parsed.status,
             parsed.model,
-            latency_s,
+            latency_s * 1000,
             parsed.id,
             usage.input_tokens if usage else "N/A",
             usage.output_tokens if usage else "N/A",

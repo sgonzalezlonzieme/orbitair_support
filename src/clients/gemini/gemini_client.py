@@ -115,8 +115,8 @@ class GeminiClient(LLMClient):
         )
         usage = response.usage_metadata
         logger.info(
-            "Gemini response | Status=%s | Duration=%.2f s | Total tokens=%s",
-            result.status, latency_s,
+            "Gemini response | Status=%s | Duration=%.0f ms | Total tokens=%s",
+            result.status, latency_s * 1000,
             usage.total_token_count if usage else "N/A",
         )
         return result

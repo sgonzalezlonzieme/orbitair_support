@@ -45,6 +45,7 @@ def execute_retrieval_evaluation(*, output_dir, limit=None, top_k=5):
                 retrieved = [item.id for item in find_similar_chunks(db_url, vector, limit=top_k)]
             except Exception as exc:
                 error = type(exc).__name__
+            duration = perf_counter() - started
             overlap = expected.intersection(retrieved)
             result = {
                 "stage": "retrieval",
@@ -55,7 +56,8 @@ def execute_retrieval_evaluation(*, output_dir, limit=None, top_k=5):
                 "recall": len(overlap) / len(expected),
                 "passed": error is None and overlap == expected,
                 "error": error,
-                "duration_seconds": round(perf_counter() - started, 4),
+                "duration_ms": round(duration * 1000, 3),
+                "duration_seconds": round(duration, 4),
             }
             results.append(result)
             sink.write(json.dumps(result, ensure_ascii=False) + "\n")
@@ -79,6 +81,7 @@ def execute_retrieval_evaluation(*, output_dir, limit=None, top_k=5):
             "valid_rate": valid / total,
             "hit_rate": sum(result["hit"] for result in results) / total,
             "mean_recall": sum(result["recall"] for result in results) / total,
+            "mean_duration_ms": round(sum(result["duration_ms"] for result in results) / total, 3),
             "mean_duration_seconds": sum(result["duration_seconds"] for result in results) / total,
             "dataset_sha256": hashlib.sha256(dataset_path.read_bytes()).hexdigest(),
             "metadata": dict(prompt_tokens=None, completion_tokens=None, total_tokens=None, cost_usd=None),

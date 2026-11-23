@@ -179,6 +179,8 @@ allows subsequent cases to continue. An interruption may leave partial results
 without a summary. Exit codes are `0` when every case passes, `1` when any case
 fails, and `2` for invalid arguments or datasets.
 
+Case duration (`duration_ms`) and mean duration (`mean_duration_ms`) are
+reported in milliseconds. The existing seconds fields remain available.
 Duration includes rate-limit waits and transport retries. The global `metrics/`
 files record tokens and estimated cost for OpenAI and Gemini responses using
 `pricing/openai.json` and `pricing/gemini.json`. Usage is also collected in memory for each case and variant, independently

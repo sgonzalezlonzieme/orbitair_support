@@ -94,7 +94,7 @@ def main() -> int:
 
         with OpenAI(api_key=api_key, timeout=60.0) as client:
             with psycopg.connect(db_url, connect_timeout=10) as conn:
-                embedded, removed = sync_chunks(conn, chunks, lambda texts: embed_texts(client, texts))
+                embedded, retired = sync_chunks(conn, chunks, lambda texts: embed_texts(client, texts))
     except ModuleNotFoundError as exc:
         if exc.name not in {"psycopg", "psycopg_binary"}:
             raise
@@ -103,7 +103,7 @@ def main() -> int:
     except Exception as exc:
         print(f"No se pudo indexar el corpus ({type(exc).__name__}).", file=sys.stderr)
         return 1
-    print(f"Indexación lista. Embeddings generados: {embedded}. Fragmentos obsoletos retirados: {removed}.")
+    print(f"Indexación lista. Embeddings generados: {embedded}. Versiones invalidadas: {retired}.")
     return 0
 
 

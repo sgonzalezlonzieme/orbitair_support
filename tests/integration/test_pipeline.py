@@ -70,6 +70,7 @@ class PipelineIntegrationTests(unittest.TestCase):
         self.assertEqual([row['stage'] for row in records], ['input_moderation', 'input_question', 'output'])
         self.assertTrue(all(row['provider'] == 'openai' for row in records))
         self.assertTrue(all(row['prompt_version'] for row in records))
+        self.assertTrue(all(row['latency_ms'] == round(row['latency_s'] * 1000) for row in records))
         self.assertIsNone(envelope['metadata']['cost_usd'])
         final=envelope["result"]
         self.assertEqual(final['answer'],'Contactá al soporte oficial.')

@@ -25,9 +25,9 @@ be identified. The following fields retain `prompt_file` and `prompt_sha256`.
 | `prompt_tokens` | Input text/context units processed by the model. A token can represent part of a word, a word, or punctuation. | `507` tokens |
 | `completion_tokens` | Generated tokens, including reasoning where applicable. | `39` tokens |
 | `total_tokens` | Total reported by the API, retained even when individual counts are missing. | `546` tokens |
-| `latency_s` | SDK call duration in seconds with three decimal places, including rate-limit waits and transport retries. | `3.578` seconds equals `3578` milliseconds. |
+| `latency_ms` | SDK call duration in milliseconds, including rate-limit waits and transport retries. Older records use `latency_s`, which is retained for existing readers. | `3578` ms |
 | `cost_usd` | Estimated cost in US dollars, written in decimal notation. The estimate excludes some provider charges. | `0.0000702` USD is equivalent to `7.02e-05`. |
-| `readable` | Human-readable values with Spanish keys and explicit units, as emitted by the application. | `duracion: "3.578 segundos"`, `costo_estimado: "USD 0.0000702"` |
+| `readable` | Human-readable values with Spanish keys and explicit units, as emitted by the application. | `duracion: "3578 ms"`, `costo_estimado: "USD 0.0000702"` |
 
 The original fields remain JSON numbers for summing costs and calculating
 averages. JSON uses a decimal point. Values inside `readable` are text.
@@ -65,5 +65,6 @@ are covered; costs of unreported HTTP attempts are unknown.
 ## Retrieval metrics
 
 When RAG is enabled, `retrieval.jsonl` logs requested and returned chunk counts,
-search and embedding latency, outcome, and ranked source identifiers and cosine
+search and embedding latency in milliseconds (`*_ms`) and seconds (`*_s`),
+outcome, and ranked source identifiers and cosine
 scores. It omits ticket text, excerpts, and vectors. The file is ignored by Git.

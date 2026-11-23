@@ -30,6 +30,7 @@ class MetricsTests(unittest.TestCase):
         self.assertAlmostEqual(second['cost_usd'], 0.0000703)
         self.assertEqual(first['total_tokens'], 489)
         self.assertEqual(first['latency_s'], 45.676)
+        self.assertEqual(first['latency_ms'], 45676)
         self.assertTrue(first['timestamp'].endswith('+00:00'))
         self.assertNotIn('output_text', first)
 
@@ -95,6 +96,7 @@ class GeminiMetricsTests(unittest.TestCase):
             self.assertEqual(record['completion_tokens'], 30)
             self.assertEqual(record['total_tokens'], 130)
             self.assertEqual(record['latency_s'], 1.235)
+            self.assertEqual(record['latency_ms'], 1235)
             self.assertAlmostEqual(record['cost_usd'], 0.000124)
             self.assertNotIn('output_text', record)
 
@@ -187,7 +189,7 @@ class ReadableMetricsTests(unittest.TestCase):
                 self.assertEqual(row['cost_usd'], 0.0000702)
                 self.assertIsInstance(row['latency_s'], float)
                 self.assertEqual(row['readable']['costo_estimado'], 'USD 0.0000702')
-                self.assertEqual(row['readable']['duracion'], '3.578 segundos')
+                self.assertEqual(row['readable']['duracion'], '3578 ms')
                 self.assertEqual(row['readable']['tokens_entrada'], '507 tokens')
                 self.assertEqual(row['readable']['fecha_utc'], '2026-11-06 12:10:57 UTC')
 

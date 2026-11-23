@@ -27,6 +27,9 @@ def record_retrieval(
         "latency_s": round(latency_s, 3),
         "embedding_latency_s": round(embedding_latency_s, 3) if embedding_latency_s is not None else None,
         "search_latency_s": round(search_latency_s, 3) if search_latency_s is not None else None,
+        "latency_ms": round(latency_s * 1000),
+        "embedding_latency_ms": round(embedding_latency_s * 1000) if embedding_latency_s is not None else None,
+        "search_latency_ms": round(search_latency_s * 1000) if search_latency_s is not None else None,
         "matches": [
             {
                 "rank": rank,

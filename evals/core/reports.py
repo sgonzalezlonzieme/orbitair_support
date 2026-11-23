@@ -31,7 +31,7 @@ def write_comparison(run_dir, report):
     import csv
 
     fields = ["stage", "prompt", "provider", "model", "total", "pass_rate", "accuracy",
-              "valid_rate", "mean_duration_seconds", "top_k", "hit_rate", "mean_recall", "prompt_tokens", "completion_tokens",
+              "valid_rate", "mean_duration_ms", "mean_duration_seconds", "top_k", "hit_rate", "mean_recall", "prompt_tokens", "completion_tokens",
               "total_tokens", "cost_usd", "cases_with_usage", "cases_with_cost",
               "prompt_sha256", "dataset_sha256"]
     with (run_dir / "comparison.csv").open("w", encoding="utf-8", newline="") as sink:

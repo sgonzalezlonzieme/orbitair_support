@@ -36,6 +36,29 @@ measured results. Version numbering alone provides no evidence of improvement.
 
 ## 2026-11-23
 
+### Changed — latency metrics in milliseconds
+
+Provider usage, ticket metadata, retrieval metrics, terminal logs, and eval
+reports now display latency in milliseconds. Retrieval includes total,
+embedding, and search latency. Existing seconds fields and historical records
+remain available.
+
+### Added — active corpus versions
+
+Added `metadata.active` to Supabase, defaulting existing and new rows to true.
+The indexer retains replaced or obsolete versions with `active = false`
+and writes replacements atomically. Retrieval excludes inactive versions.
+The 90 existing metadata rows remained active after both schema migrations.
+A rolled-back Supabase check verified replacement, retrieval filtering, and
+reindexing unchanged chunks with no embedding calls.
+
+### Added — OrbitAir setup and script guide
+
+Documented environment setup, the first CLI run, Supabase prerequisites,
+corpus indexing, and offline and live retrieval checks in `AGENTS.md` and
+`README.md`. Added the existing corpus schema migration to version control
+so a new Supabase project can be initialized from the repository.
+
 ### Changed — OrbitAir support and evaluation
 
 Migrated the support scope, three system prompts, unified eval dataset, test

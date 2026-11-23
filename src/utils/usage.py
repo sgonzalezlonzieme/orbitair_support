@@ -18,6 +18,7 @@ class UsageRecord(BaseModel):
     completion_tokens: int | None
     total_tokens: int | None
     latency_s: float
+    latency_ms: int | None = None
     cost_usd: float | None
 
 
@@ -51,6 +52,7 @@ def capture_usage(record):
         records.append(UsageRecord(
             stage=record["system_prompt"]["stage"],
             prompt_version=record["system_prompt"]["version"],
+            latency_ms=record.get("latency_ms", round(record["latency_s"] * 1000)),
             **{key: record[key] for key in (
                 "provider", "model", "prompt_file", "prompt_sha256", "prompt_tokens",
                 "completion_tokens", "total_tokens", "latency_s", "cost_usd",

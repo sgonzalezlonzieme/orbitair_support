@@ -33,12 +33,14 @@ def execute_local_evaluation(*, output_dir, limit=None):
                 hits[rule_id] = hits.get(rule_id, 0) + 1
             sink.write(json.dumps(dict(case_id=case['id'], stage='local_security',
                 expected_blocked=expected, blocked=decision.blocked, rule_ids=decision.rule_ids,
-                passed=decision.blocked == expected, duration_seconds=duration)) + '\n')
+                passed=decision.blocked == expected, duration_ms=round(duration * 1000, 3),
+                duration_seconds=duration)) + '\n')
     total = len(cases)
     summary = dict(stage='local_security', prompt='local_rules_v' + input_filter.RULES_VERSION,
         total=total, valid=total, passed=counts['true_positive'] + counts['true_negative'], errors=0,
         pass_rate=(counts['true_positive'] + counts['true_negative']) / total,
-        accuracy=None, valid_rate=1.0, mean_duration_seconds=elapsed / total,
+        accuracy=None, valid_rate=1.0, mean_duration_ms=round(elapsed * 1000 / total, 3),
+        mean_duration_seconds=elapsed / total,
         metadata=dict(responses=[], prompt_tokens=0, completion_tokens=0, total_tokens=0,
                       cost_usd=0.0, usage_complete=True, cost_complete=True),
         cases_with_usage=total, cases_with_cost=total,
