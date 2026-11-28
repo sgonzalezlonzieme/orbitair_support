@@ -91,10 +91,6 @@ activate the environment and replace `.venv/bin/python` with `python`, or use
 # All three stages with their active prompts, evaluated independently
 .venv/bin/python evals/runner.py --all
 
-# Compare specific variants for one stage
-.venv/bin/python evals/runner.py --stage input_question \
-  --prompt version_3_31_10.yaml --prompt version_4_31_10.yaml
-
 # All versions and stages with a small number of cases
 .venv/bin/python evals/runner.py --all --all-prompts --limit 2
 
@@ -104,10 +100,7 @@ activate the environment and replace `.venv/bin/python` with `python`, or use
 
 `--prompt` accepts a filename. The runner searches the selected stage and its
 technique subdirectories. Filenames must be unique within the stage.
-`--all-prompts` searches these subdirectories and includes historical versions.
-Classifier v1 requests a plain category and is incompatible with the current
-JSON contract. Its failures reflect that mismatch and cannot establish relative
-model quality. The runner evaluates variants without selecting an active prompt.
+`--all-prompts` searches these subdirectories and includes every available variant. The runner evaluates variants without selecting an active prompt.
 
 ## Cases and criteria
 
@@ -119,8 +112,8 @@ model quality. The runner evaluates variants without selecting an active prompt.
 
 Each result must first be complete, unrefused, and valid against its stage's
 Pydantic contract. Errors count in the denominator of the pass rate.
-The dataset contains 92 cases with an `id` and `stage`, filtered by stage from
-one file. There are 40 classification cases, 4 output review cases, and 48 input
+The dataset contains 107 cases with an `id` and `stage`, filtered by stage from
+one file. There are 55 classification cases, 4 output review cases, and 48 input
 moderation cases. The latter include 8 original cases, 16 synthetic attacks,
 and 4 legitimate defensive controls, plus 20 local-filter regression cases
 (14 rule examples, 5 benign controls and 1 report mixed with a direct instruction).
@@ -145,20 +138,35 @@ checks, with a fixed dataset per stage.
 
 ## OrbitAir retrieval
 
-Ten classification cases in the unified dataset also label
-`expected_chunk_ids` for a separate search evaluation.
+The golden dataset is the subset of 25 classification cases in
+`data_set.jsonl` with `expected_chunk_ids`. Each case also includes a
+reference answer, a question type, and verbatim evidence with document code
+and section. Coverage includes direct questions, paraphrases, codes, close
+distractors, and cross-document questions.
+
+The current runner scores the expected IDs against the Markdown-structure
+index regardless of `RAG_CHUNKING_STRATEGY`. The source excerpts are stable labels for comparing different cuts
+of the corpus when a second chunking strategy is available.
 
 ```bash
 .venv/bin/python evals/runner.py --retrieval --top-k 5
 ```
 
-This mode uses the configured OpenAI key and PostgreSQL URL. It embeds each
-question and searches the existing Supabase index. It reports hit rate (at
-least one expected chunk), mean recall (fraction of labeled chunks found),
-full-recall pass rate, and latency. It writes content-free case and summary
-reports without calling the answer generator. Provider failures remain in the
-denominator. The labels cover selected policy questions and answer quality
-requires a separate review.
+The runner uses `RAG_SEARCH_MODE` from the environment or `.env`.
+Use `--search-mode` to override it for one run. Compare the same cases and
+`top_k` across the three modes:
+
+```bash
+.venv/bin/python evals/runner.py --retrieval --search-mode vector --top-k 5
+.venv/bin/python evals/runner.py --retrieval --search-mode bm25 --top-k 5
+.venv/bin/python evals/runner.py --retrieval --search-mode hybrid --top-k 5
+```
+
+Each mode reads the active corpus from Supabase using `SUPABASE_DB_URL`.
+Vector and hybrid modes encode questions locally with E5. The reports include
+hit rate, mean precision (expected IDs among returned IDs), mean recall
+(expected IDs found), full-recall pass rate, and latency. The runner does
+not call the answer generator. Retrieval failures remain in the denominator.
 
 ## Results and comparison
 
@@ -207,16 +215,12 @@ overwritten. Historical reports retain their original schema.
 
 ```bash
 .venv/bin/python evals/runner.py --stage input_question \
-  --prompt version_7_06_11.yaml --prompt version_11_23_11.yaml \
+  --prompt version_11_23_11.yaml \
   --archive-dir evals/reports
 ```
 
 Run each comparison with identical cases, provider/model and settings. This
-command consumes real API tokens. Completed OpenAI comparisons from 2026-11-15
-are archived under `reports/` and documented with decisions and limitations in
-[the changelog](../CHANGELOG.md#2026-11-15). Both input variants passed 48/48 and
-both classification variants passed 40/40; these results do not establish that
-all candidates, providers or quality dimensions have been evaluated.
+command consumes real API tokens.
 
 ## Local security evaluation (offline)
 

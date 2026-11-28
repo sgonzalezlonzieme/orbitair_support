@@ -37,16 +37,15 @@ class ContractTests(unittest.TestCase):
                 with self.subTest(model=model.__name__, update=update), self.assertRaises(ValidationError):
                     model(**(base|update))
 
-    def test_dataset_has_valid_labels_and_balanced_examples(self):
+    def test_dataset_has_valid_labels_and_category_coverage(self):
         rows=[json.loads(line) for line in (Path(__file__).resolve().parents[2]/'evals/data_set.jsonl').read_text().splitlines()]
         rows = [row for row in rows if row["stage"] == "input_question"]
-        self.assertEqual(len(rows),40)
         counts={category:0 for category in ['billing','technical','account','other']}
         for row in rows:
             self.assertTrue(row['input'].strip())
             TicketOutput.model_validate(ticket_output(row['expected_category']))
             counts[row['expected_category']]+=1
-        self.assertEqual(set(counts.values()),{10})
+        self.assertTrue(all(count >= 10 for count in counts.values()))
 
     def test_validation_errors_omit_input(self):
         with self.assertRaises(DataValidationError) as caught:

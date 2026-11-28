@@ -5,8 +5,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 from clients.result import ProviderResponse
+from entities.chunking import STRUCTURE, TOKEN_WINDOW
 from entities.retrieval import RetrievedChunk
 from services.retrieval_service import RetrievalService
+from services.retrieval_ranking import fuse_rankings, rank_bm25
 from services.ticket_service import InputRejectedError, TicketService
 
 
@@ -20,7 +22,7 @@ class RetrievalTests(unittest.TestCase):
                 service = RetrievalService("db", Mock(return_value=[1.0]))
                 with patch("services.retrieval_service.find_similar_chunks", return_value=[self.match]) as search:
                     self.assertEqual(service.retrieve("Texto privado"), [self.match])
-                    search.assert_called_once_with("db", [1.0], limit=5)
+                    search.assert_called_once_with("db", [1.0], limit=5, strategy=STRUCTURE)
             raw = (Path(directory) / "retrieval.jsonl").read_text()
         record = json.loads(raw)
         self.assertEqual((record["requested_count"], record["retrieved_count"]), (5, 1))
@@ -42,6 +44,41 @@ class RetrievalTests(unittest.TestCase):
         search.assert_not_called()
         self.assertEqual(record.call_args.kwargs["status"], "embedding_error")
         self.assertIsNone(record.call_args.kwargs["search_latency_s"])
+
+    def test_bm25_matches_accent_variants_and_skips_embeddings(self):
+        policy = RetrievedChunk("DOC::2", "Compensación. Código PIR.", "DOC", "2", 1)
+        unrelated = RetrievedChunk("DOC::3", "Equipaje de mano", "DOC", "3", 2)
+        embed = Mock()
+        service = RetrievalService("db", embed, mode="bm25", strategy=TOKEN_WINDOW)
+        with patch("services.retrieval_service.load_active_chunks", return_value=[unrelated, policy]) as load, patch(
+            "services.retrieval_service.record_retrieval"
+        ) as record:
+            matches = service.retrieve("COMPENSACION PIR")
+        load.assert_called_once_with("db", strategy=TOKEN_WINDOW)
+        embed.assert_not_called()
+        self.assertEqual([match.id for match in matches], [policy.id])
+        self.assertIsNone(matches[0].cosine_distance)
+        self.assertGreater(matches[0].bm25_score, 0)
+        self.assertEqual(record.call_args.kwargs["mode"], "bm25")
+        self.assertIsNone(record.call_args.kwargs["embedding_latency_s"])
+        self.assertEqual(rank_bm25("inexistente", [policy]), [])
+
+    def test_hybrid_fuses_rank_positions_and_applies_final_limit(self):
+        first = RetrievedChunk("DOC::1", "Valija", "DOC", "1", 0, 0.1)
+        shared = RetrievedChunk("DOC::2", "PIR", "DOC", "2", 1, 0.2)
+        embed = Mock(return_value=[1.0])
+        service = RetrievalService("db", embed, mode="hybrid", limit=1, strategy=TOKEN_WINDOW)
+        with patch(
+            "services.retrieval_service.find_similar_chunks", return_value=[first, shared]
+        ) as search, patch("services.retrieval_service.record_retrieval"):
+            matches = service.retrieve("PIR")
+        search.assert_called_once_with("db", [1.0], limit=None, strategy=TOKEN_WINDOW)
+        embed.assert_called_once_with("PIR")
+        self.assertEqual([match.id for match in matches], [shared.id])
+        self.assertAlmostEqual(matches[0].rrf_score, 1 / 62 + 1 / 61)
+        self.assertEqual(matches[0].cosine_distance, 0.2)
+        self.assertGreater(matches[0].bm25_score, 0)
+        self.assertEqual([match.id for match in fuse_rankings([first], [], limit=1)], [first.id])
 
     def test_only_accepted_tickets_send_retrieved_context_to_generation(self):
         retrieval = Mock()

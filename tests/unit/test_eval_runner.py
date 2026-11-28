@@ -19,7 +19,55 @@ class EvalRunnerTests(unittest.TestCase):
             cases = dataset.load_cases(runner.ROOT / 'evals' / config.dataset, stage)
             self.assertTrue(cases)
             self.assertTrue(all(case['stage'] == stage for case in cases))
-            self.assertEqual(len(cases), {'input_question': 40, 'input_moderation': 48, 'output': 4}[stage])
+            self.assertEqual(len(cases), {'input_question': 55, 'input_moderation': 48, 'output': 4}[stage])
+
+    def test_golden_evidence_matches_the_corpus_and_current_chunks(self):
+        from scripts.index_corpus import read_chunks
+
+        chunks = {
+            chunk.id: chunk.text
+            for source in (runner.ROOT / "corpus").glob("*.md")
+            for chunk in read_chunks(source)
+        }
+        cases = dataset.load_cases(runner.ROOT / "evals" / "data_set.jsonl", "input_question")
+        golden = [case for case in cases if "expected_chunk_ids" in case]
+        self.assertGreaterEqual(len(golden), 25)
+        self.assertEqual(len({case["input"] for case in golden}), len(golden))
+        self.assertTrue(
+            {"direct", "paraphrase", "code", "near_distractor", "cross_document"}
+            <= {case["question_type"] for case in golden}
+        )
+        for case in golden:
+            with self.subTest(case=case["id"]):
+                self.assertTrue(case["expected_answer"].strip())
+                evidence = case["expected_evidence"]
+                ids = {f'{item["document_id"]}::{item["section"]}' for item in evidence}
+                self.assertEqual(ids, set(case["expected_chunk_ids"]))
+                for item in evidence:
+                    chunk_id = f'{item["document_id"]}::{item["section"]}'
+                    self.assertTrue(item["text"].strip())
+                    self.assertIn(item["text"], chunks[chunk_id])
+
+    def test_token_windows_preserve_source_and_overlap_without_a_trailing_duplicate(self):
+        import re
+        from entities.chunking import TOKEN_WINDOW
+        from scripts import index_corpus
+
+        source = "# Política\n**Código de documento:** POL-T-01\n\n## 1. Sección\n" + " ".join(
+            f"palábra{index}" for index in range(350)
+        )
+        offsets = [match.span() for match in re.finditer(r"\S+", source)]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "policy.md"
+            path.write_text(source, encoding="utf-8")
+            with patch.object(index_corpus, "token_offsets", return_value=offsets):
+                chunks = index_corpus.read_chunks(path, TOKEN_WINDOW)
+        self.assertEqual([item.id for item in chunks], [
+            "POL-T-01::token_window::000", "POL-T-01::token_window::001",
+        ])
+        self.assertEqual(chunks[0].text.split()[-40:], chunks[1].text.split()[:40])
+        self.assertTrue(chunks[-1].text.endswith("palábra349"))
+        self.assertEqual(chunks[-1].section, "1")
 
     def test_failure_isolated_and_no_response_text_saved(self):
         client = Mock()
@@ -93,8 +141,8 @@ class EvalRunnerTests(unittest.TestCase):
                 '--output-dir', directory,
             ]), 0)
             report = json.loads(next(Path(directory).glob('*/summary.json')).read_text())
-            self.assertEqual(len(report['summaries']), 8)
-            self.assertEqual(factory.return_value.generate_structured.call_count, 8)
+            self.assertEqual([row['prompt'] for row in report['summaries']], ['version_8_23_11.yaml'])
+            factory.return_value.generate_structured.assert_called_once()
 
     def test_retrieval_scores_partial_evidence_and_reports_ids(self):
         from evals.core import retrieval
@@ -106,19 +154,19 @@ class EvalRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, \
              patch.object(retrieval, "load_cases", return_value=[case]), \
              patch.object(retrieval, "dotenv_values", return_value={
-                 "OPENAI_API_KEY": "test", "SUPABASE_DB_URL": "test",
+                 "SUPABASE_DB_URL": "test",
              }), \
-             patch.object(retrieval, "OpenAI"), \
-             patch.object(retrieval, "embed_texts", return_value=[[1.0]]), \
-             patch.object(retrieval, "find_similar_chunks", return_value=[Mock(id="POL-EQ-01::3.1")]) as search, \
+             patch.object(retrieval, "embed_query", return_value=[1.0]), \
+             patch.object(retrieval, "search_chunks", return_value=[Mock(id="POL-EQ-01::3.1")]) as search, \
              patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()):
             self.assertEqual(runner.main(["--retrieval", "--top-k", "3", "--output-dir", directory]), 1)
-            search.assert_called_once_with("test", [1.0], limit=3)
+            search.assert_called_once_with("test", case["input"], [1.0], mode="vector", limit=3)
             run_path = next(Path(directory).iterdir())
             summary = json.loads((run_path / "summary.json").read_text())["summaries"][0]
             results = (run_path / "results.jsonl").read_text()
             self.assertEqual(summary["hit_rate"], 1.0)
             self.assertEqual(summary["mean_recall"], 0.5)
+            self.assertEqual(summary["mean_precision"], 1.0)
             self.assertEqual(summary["passed"], 0)
             self.assertIn("mean_duration_ms", summary)
             self.assertIn("duration_ms", json.loads(results))

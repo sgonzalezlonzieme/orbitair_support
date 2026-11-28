@@ -21,7 +21,6 @@ from utils.terminal_logging import format_json
 from utils.metrics import record_openai_metrics
 
 from .open_ai_configs import Settings
-from .embeddings import embed_texts
 from clients.prompts import get_moderation_instructions, get_output_moderation_instructions
 
 
@@ -52,9 +51,6 @@ class OpenAIClient(LLMClient):
                 self._http_client.close()
             logger.exception("Failed to initialize OpenAI client.")
             raise RuntimeError("Failed to initialize OpenAI client.") from None
-
-    def embed_query(self, text: str) -> list[float]:
-        return embed_texts(self._client, [text])[0]
 
     def _build_request(self, text: str, *, instructions: str | None = None, output_model: type[BaseModel] = TicketOutput, schema_name: str = "ticket_output") -> OpenAIRequest:
         return OpenAIRequest(

@@ -3,7 +3,9 @@ from dataclasses import replace
 import unittest
 from unittest.mock import Mock
 
-from clients.supabase.corpus_index import CHUNKING_STRATEGY, Chunk, sync_chunks
+from clients.embeddings import EMBEDDING_MODEL, EMBEDDING_PROVIDER, EMBEDDING_REVISION
+from clients.supabase.corpus_index import Chunk, sync_chunks
+from entities.chunking import STRUCTURE, TOKEN_WINDOW
 
 
 class CorpusIndexTests(unittest.TestCase):
@@ -17,19 +19,19 @@ class CorpusIndexTests(unittest.TestCase):
         chunk = self.chunk
         return (
             chunk.id, chunk.text, "old-metadata", chunk.document_id,
-            chunk.index, chunk.section, CHUNKING_STRATEGY,
-            "openai", "text-embedding-3-small", None, True,
+            chunk.index, chunk.section, STRUCTURE,
+            EMBEDDING_PROVIDER, EMBEDDING_MODEL, EMBEDDING_REVISION, True,
         )
 
     def test_changed_chunk_retires_old_metadata_and_inserts_a_new_version(self):
         self.conn.execute.return_value.fetchall.return_value = [self.row()]
         changed = replace(self.chunk, text="Texto vigente")
-        embed = Mock(return_value=[[0.25] * 1536])
+        embed = Mock(return_value=[[0.25] * 384])
 
         self.assertEqual(sync_chunks(self.conn, [changed], embed), (1, 1))
         embed.assert_called_once_with([changed.text])
         queries = [" ".join(call.args[0].split()) for call in self.conn.execute.call_args_list]
-        self.assertIn("update public.metadata set active = false where id = any(%s)", queries)
+        self.assertIn("update public.metadata_e5 set active = false where id = any(%s)", queries)
         self.assertFalse(any(query.startswith("delete") for query in queries))
         self.assertEqual(
             self.conn.execute.call_args.args[1][::2],
@@ -43,3 +45,15 @@ class CorpusIndexTests(unittest.TestCase):
         self.assertEqual(sync_chunks(self.conn, [self.chunk], embed), (0, 0))
         embed.assert_not_called()
         self.assertEqual(self.conn.execute.call_count, 2)
+
+
+    def test_window_index_reads_only_its_strategy(self):
+        chunk = replace(self.chunk, id="DOC::token_window::000")
+        self.conn.execute.return_value.fetchall.return_value = []
+        embed = Mock(return_value=[[0.25] * 384])
+
+        self.assertEqual(sync_chunks(self.conn, [chunk], embed, strategy=TOKEN_WINDOW), (1, 0))
+        query, params = self.conn.execute.call_args_list[1].args
+        self.assertIn("m.chunking_strategy = %s", query)
+        self.assertEqual(params, (TOKEN_WINDOW, [chunk.document_id], [chunk.id]))
+        self.assertEqual(self.conn.execute.call_args_list[2].args[1][3], TOKEN_WINDOW)

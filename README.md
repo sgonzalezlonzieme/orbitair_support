@@ -1,4 +1,4 @@
-# OrbitAir Support Assistant
+# orbitair_support
 
 A Python CLI for OrbitAir support tickets. It moderates the input, classifies the
 ticket, and reviews the generated response before printing the final JSON.
@@ -107,10 +107,12 @@ interpreter in the current terminal.
 | Variable | Purpose |
 | --- | --- |
 | `LLM_PROVIDER` | `open_ai` (default) or `gemini`; selects the primary provider. |
-| `OPENAI_API_KEY` | Required for OpenAI model calls and for corpus or ticket embeddings, including when Gemini handles ticket generation. |
+| `OPENAI_API_KEY` | Required for OpenAI moderation or generation calls. |
 | `SUPABASE_DB_URL` | PostgreSQL connection URI for corpus indexing and retrieval. |
 | `RAG_ENABLED` | Set to `true` to enable retrieval in the ticket CLI. Defaults to `false`. |
 | `RAG_TOP_K` | Positive number of chunks to request per ticket. Defaults to `5`. |
+| `RAG_SEARCH_MODE` | `vector` (default), `bm25`, or `hybrid`. |
+| `RAG_CHUNKING_STRATEGY` | Corpus index to search. Use `markdown_structure` (default) or `token_window`. |
 | `OPENAI_MODEL` | OpenAI model; the example uses `gpt-6-luna`. |
 | `OPENAI_TEMPERATURE` | Required setting; omitted from requests to `gpt-6-luna`. |
 | `OPENAI_MAX_OUTPUT_TOKENS` | Positive token limit for each OpenAI request. |
@@ -162,61 +164,71 @@ stderr, allowing stdout to be redirected to a JSON file.
 
 Run any pending [Supabase migrations](supabase/migrations) in timestamp order.
 For a fresh project, start with the initial schema in the SQL Editor. The
-migrations enable `pgvector`, create `public.metadata` and `public.chunks`,
-enable row-level security, and add the `metadata.active` column.
+migrations enable `pgvector` and create separate table pairs. The active E5
+index uses `public.chunks_e5` and `public.metadata_e5`. Historical OpenAI
+vectors use `public.chunks` and `public.metadata`.
 
 Open **Connect** and get the PostgreSQL connection URI for that project. Use
 the session pooler on an IPv4-only network. Fill in the database password,
 URL-encode any reserved characters, and save the URI as `SUPABASE_DB_URL` in
-`.env`. The indexer needs read, insert, and update access to both tables.
-Retrieval uses a read-only transaction and needs access to read both tables.
+`.env`. The indexer reads and writes the E5 tables. Retrieval reads the same two tables.
 
 ### Preview and index
 
-Run the preview from the project root. It lists the planned chunks without
-calling OpenAI or connecting to Supabase. The checked-in corpus currently
-produces 90 fragments.
+Choose one strategy per indexer run. The two indexes are persisted separately
+by `chunking_strategy` in the E5 tables. The current Markdown corpus produces:
+
+| Strategy | Chunks | Method |
+| --- | --- | --- |
+| `markdown_structure` | 90 | Markdown sections with parent headings. |
+| `token_window` | 65 | Windows of 200 E5 tokens with 40 tokens of overlap, cut from the original Markdown. The section metadata identifies where the window begins. |
 
 ```bash
-.venv/bin/python scripts/index_corpus.py --dry-run
+.venv/bin/python scripts/index_corpus.py --strategy markdown_structure --dry-run
+.venv/bin/python scripts/index_corpus.py --strategy token_window --check-model
+.venv/bin/python scripts/index_corpus.py --strategy markdown_structure
+.venv/bin/python scripts/index_corpus.py --strategy token_window
 ```
 
-For a live run, install `requirements.txt` and set `OPENAI_API_KEY` and
-`SUPABASE_DB_URL` in `.env`. Use the PostgreSQL connection string for the
-Supabase project that contains `public.chunks` and `public.metadata`.
+Install `requirements.txt` and set `SUPABASE_DB_URL` for live indexing.
+The first E5 load downloads the pinned checkpoint and tokenizer from
+Hugging Face. The windowed preview needs the tokenizer. Both previews skip
+model inference and database access. Use `HF_HUB_OFFLINE=1` after caching the
+model locally. `--check-model` checks actual passage lengths with the E5
+prefix and special tokens and encodes the longest one.
 
-```bash
-.venv/bin/python scripts/index_corpus.py
-```
-
-The script reads the numbered Markdown sections in `corpus/`, keeping each
-section's tables and lists together. It embeds the text and heading path with
-`text-embedding-3-small` at 1536 dimensions. Each chunk ID combines the
-document code and section number. Reindexing reuses vectors when the text and
-embedding configuration match. Replaced or obsolete versions are marked
-`metadata.active = false` and keep their text and vectors. The replacement
-gets its own metadata row and retains the stable chunk ID. Historical IDs have
-the original ID followed by `::retired::` and their metadata UUID. The
-indexer retires old versions and writes replacements in a single transaction.
+Reindexing reuses unchanged vectors and marks replaced or obsolete rows
+inactive within the selected strategy. The historical OpenAI index stays in
+its separate tables.
 
 ### Ticket retrieval and metrics
 
 Set `RAG_ENABLED=true` in `.env` to enable corpus retrieval after the input
-guardrail accepts a ticket. `RAG_TOP_K` sets the requested number of results
-and defaults to five. Retrieval uses the OpenAI embedding model selected for
-the corpus and a read-only cosine search over active chunks in Supabase. Matching text and
-source references are added to the input of response generation.
+guardrail accepts a ticket. Choose the mode with `RAG_SEARCH_MODE` in `.env`.
+Set `RAG_CHUNKING_STRATEGY` separately to select either persisted index.
+All modes read active E5 chunks from the selected strategy and pass matching
+excerpts to response generation. `RAG_TOP_K` sets the final result limit (default 5).
+
+| Mode | Ranking |
+| --- | --- |
+| `vector` | Encodes the question locally with E5 and ranks by cosine distance. |
+| `bm25` | Ranks by Okapi BM25 over active chunk text, ignoring case and accents. Skips the query embedding and returns only positive matches. |
+| `hybrid` | Reads one corpus snapshot, ranks by cosine and BM25, and fuses the first `max(20, RAG_TOP_K)` candidates per ranking using RRF. |
+
+BM25 uses `k1=1.2` and `b=0.75`. RRF gives each chunk `1 / (60 + rank)`
+per list where it appears, with ranks starting at 1. It sorts by the summed
+score and uses chunk ID to break ties before applying the final limit.
 
 ```bash
 python src/main.py "¿Puedo llevar equipaje de mano con tarifa Lite?"
 ```
 
 Each search attempt appends a record to `metrics/retrieval.jsonl` with the
-requested and returned counts, embedding model, status, total latency, and
+requested and returned counts, search mode, embedding model when used, status, total latency, and
 separate embedding and search latencies when available. Latency fields are
 available in milliseconds (`*_ms`) and seconds (`*_s`). Each match includes
-its rank, chunk and document identifiers, section, position, cosine distance,
-and cosine similarity (`1 - distance`). Scores rank candidates and do not
+its rank, chunk and document identifiers, section, position, and applicable
+cosine, BM25, and RRF scores. Scores rank candidates and do not
 guarantee relevance. Records omit ticket text, corpus excerpts, and vectors.
 
 If retrieval returns zero matches or fails, generation receives the ticket
@@ -228,7 +240,7 @@ alone. OrbitAir relevance and safety are checked before any retrieval call.
 User ticket
     → Local security filter (reject matches without provider calls)
     → Input moderation
-    → Optional corpus retrieval (OpenAI embedding and Supabase cosine search)
+    → Optional corpus retrieval (configured vector, BM25, or hybrid search)
     → Ticket classification
     → Output review
     → Final JSON
@@ -445,6 +457,7 @@ src/
 ├── clients/
 │   ├── base.py
 │   ├── errors.py
+│   ├── embeddings.py
 │   ├── model_client.py
 │   ├── lifecycle.py
 │   ├── fallback.py
@@ -453,7 +466,6 @@ src/
 │   ├── prompts.py
 │   ├── openai/
 │   │   ├── openai_client.py
-│   │   ├── embeddings.py
 │   │   └── open_ai_configs.py
 │   ├── gemini/
 │   │   ├── gemini_client.py
@@ -514,9 +526,8 @@ Each stage groups versions under `zero_shot/`, `few_shots/`, and
 identifies the technique. The CLI and evals locate each unique filename within
 its stage, including subdirectories.
 Input moderation and classification use brief OrbitAir few-shot prompts.
-Output review uses a zero-shot OrbitAir privacy prompt. Other variants are available
-for comparison. Guided candidates combine internal analysis and examples.
-Read the complete review and inventory for details. [Prompt review](prompts/README.md).
+Output review uses a zero-shot OrbitAir privacy prompt.
+The prompt guide describes the contracts and how to compare future variants. [Prompt review](prompts/README.md).
 
 | Stage | File |
 | --- | --- |
@@ -573,16 +584,16 @@ mock HTTP transports and verify that each attempt passes through the limiter;
 they make no external requests. No live Gemini request has been verified.
 Update affected tests with behavior changes. See [tests/README.md](tests/README.md).
 
-`evals/data_set.jsonl` contains all 92 eval cases with an `id` and `stage`:
-40 classification tickets (ten per category), 48 input moderation cases, and
+`evals/data_set.jsonl` contains all 107 eval cases with an `id` and `stage`:
+55 classification tickets, 48 input moderation cases, and
 4 output review cases. `evals/runner.py` is the CLI entry point; dataset loading,
 planning, scoring, execution, stage configuration, and reporting live in separate
 modules under `evals/core/` (see its README); `core/cli.py` handles arguments and
 coordination. The runner filters this single dataset by stage. The evaluation runner selects OpenAI or Gemini and its model in
 `evals/config.yaml`, independently of the CLI provider, without fallback. It
 compares prompt variants sequentially by stage,
-with input and output moderation cases in the same dataset. Ten classification
-cases label expected chunk IDs for the independent retrieval evaluation. See [evals/README.md](evals/README.md) for commands,
+with input and output moderation cases in the same dataset. The golden dataset consists of 25 classification
+cases with expected chunk IDs, reference answers, and source evidence. See [evals/README.md](evals/README.md) for commands,
 metrics, and limitations. Provider evals make real API calls; `--local-security`
 is offline. Offline tests do not
 measure model quality.
@@ -601,7 +612,7 @@ of `LLM_PROVIDER`. [Evaluation configuration](evals/config.yaml).
 # All cases with one active prompt per stage
 .venv/bin/python evals/runner.py --all
 
-# Check expected policy chunks using OpenAI embeddings and Supabase
+# Check expected policy chunks using local E5 and Supabase
 .venv/bin/python evals/runner.py --retrieval --top-k 5
 
 # All cases for one stage
@@ -609,24 +620,18 @@ of `LLM_PROVIDER`. [Evaluation configuration](evals/config.yaml).
 .venv/bin/python evals/runner.py --stage input_question
 .venv/bin/python evals/runner.py --stage output
 
-# Compare two versions using the same classification cases
-.venv/bin/python evals/runner.py --stage input_question \
-  --prompt version_7_06_11.yaml --prompt version_11_23_11.yaml
-
 # All versions using two cases per stage and version
 .venv/bin/python evals/runner.py --all --all-prompts --limit 2
 ```
 
 `--limit 2` selects the first two cases of each stage. With one prompt per stage,
-`--all --limit 2` normally makes 6 calls. An unrestricted `--all` uses all 92
-cases, with 48 input moderation cases, 40 classification cases, and 4 output
+`--all --limit 2` normally makes 6 calls. An unrestricted `--all` uses all 107
+cases, with 48 input moderation cases, 55 classification cases, and 4 output
 review cases. Transport retries can increase HTTP attempts. Each additional
 variant runs its stage's cases again. `--all` evaluates stages independently.
 
 The default prompt selection comes from `prompts/active_prompts.yaml`.
-`--all-prompts` includes historical versions. Classifier v1 requests a plain
-category and is incompatible with the current JSON contract. Its failures
-reflect that contract mismatch.
+`--all-prompts` includes every available variant for the selected stages.
 
 Additional options let you select another configuration, override the model
 for one run, or choose a results directory.
@@ -647,11 +652,11 @@ New runs include `comparison.csv` with per-variant accuracy (classification),
 pass/valid rates, mean latency in milliseconds, token totals and estimated cost. Case records
 include dataset IDs and request-local usage. Unknown totals remain null.
 
-To compare versions and preserve content-free reports in a Git-visible folder:
+To preserve a content-free evaluation report in a Git-visible folder:
 
 ```bash
 .venv/bin/python evals/runner.py --stage input_question \
-  --prompt version_7_06_11.yaml --prompt version_11_23_11.yaml \
+  --prompt version_11_23_11.yaml \
   --archive-dir evals/reports
 ```
 
@@ -660,7 +665,8 @@ and commit; the runner does not create a commit or change active prompts.
 Record the measured evidence and selection decision in `CHANGELOG.md`.
 `results.jsonl` contains the result of each case, and `summary.json` contains
 summaries by variant with model and provider information. Git ignores the default
-results directory. **These commands make real API calls and consume tokens.**
+results directory. **Prompt evaluations make real provider calls and consume tokens.** The retrieval
+eval encodes locally and queries Supabase.
 The unit tests use mocked APIs. See the evaluation guide for scoring criteria
 and limitations. [Evaluation guide](evals/README.md).
 

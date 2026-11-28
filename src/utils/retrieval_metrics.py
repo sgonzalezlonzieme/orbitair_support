@@ -3,7 +3,8 @@
 from collections.abc import Sequence
 from datetime import datetime, timezone
 
-from clients.openai.embeddings import EMBEDDING_MODEL, EMBEDDING_PROVIDER
+from clients.embeddings import EMBEDDING_MODEL, EMBEDDING_PROVIDER, EMBEDDING_REVISION
+from entities.chunking import STRUCTURE
 from entities.retrieval import RetrievedChunk
 from utils import metrics
 
@@ -13,6 +14,8 @@ def record_retrieval(
     *,
     requested: int,
     status: str,
+    mode: str = "vector",
+    strategy: str = STRUCTURE,
     latency_s: float,
     embedding_latency_s: float | None,
     search_latency_s: float | None,
@@ -20,8 +23,11 @@ def record_retrieval(
     record = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "status": status,
-        "embedding_provider": EMBEDDING_PROVIDER,
-        "embedding_model": EMBEDDING_MODEL,
+        "search_mode": mode,
+        "chunking_strategy": strategy,
+        "embedding_provider": EMBEDDING_PROVIDER if mode != "bm25" else None,
+        "embedding_model": EMBEDDING_MODEL if mode != "bm25" else None,
+        "embedding_model_revision": EMBEDDING_REVISION if mode != "bm25" else None,
         "requested_count": requested,
         "retrieved_count": len(matches),
         "latency_s": round(latency_s, 3),
@@ -37,8 +43,10 @@ def record_retrieval(
                 "document_id": match.document_id,
                 "section": match.section,
                 "chunk_index": match.chunk_index,
-                "cosine_distance": round(match.cosine_distance, 6),
-                "cosine_similarity": round(match.cosine_similarity, 6),
+                "cosine_distance": round(match.cosine_distance, 6) if match.cosine_distance is not None else None,
+                "cosine_similarity": round(match.cosine_similarity, 6) if match.cosine_similarity is not None else None,
+                "bm25_score": round(match.bm25_score, 6) if match.bm25_score is not None else None,
+                "rrf_score": round(match.rrf_score, 6) if match.rrf_score is not None else None,
             }
             for rank, match in enumerate(matches, 1)
         ],

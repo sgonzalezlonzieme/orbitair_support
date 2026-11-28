@@ -64,7 +64,7 @@ are covered; costs of unreported HTTP attempts are unknown.
 
 ## Retrieval metrics
 
-When RAG is enabled, `retrieval.jsonl` logs requested and returned chunk counts,
+When RAG is enabled, `retrieval.jsonl` logs the search mode, applicable cosine,
+BM25, and RRF scores, and requested and returned chunk counts,
 search and embedding latency in milliseconds (`*_ms`) and seconds (`*_s`),
-outcome, and ranked source identifiers and cosine
-scores. It omits ticket text, excerpts, and vectors. The file is ignored by Git.
+outcome, and ranked source identifiers. It omits ticket text, excerpts, and vectors. The file is ignored by Git.

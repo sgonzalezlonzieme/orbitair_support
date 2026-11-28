@@ -6,16 +6,16 @@ from os import environ
 from time import perf_counter
 
 from dotenv import dotenv_values
-from openai import OpenAI
 
-from clients.openai.embeddings import EMBEDDING_MODEL, embed_texts
-from clients.supabase.retrieval import find_similar_chunks
+from clients.embeddings import EMBEDDING_MODEL, EMBEDDING_PROVIDER, EMBEDDING_REVISION, embed_query
+from entities.chunking import STRUCTURE
+from services.retrieval_service import RETRIEVAL_MODES, search_chunks
 from evals.core.dataset import load_cases
 from evals.core.reports import create_run_directory, write_comparison
 from evals.core.stages import ROOT
 
 
-def execute_retrieval_evaluation(*, output_dir, limit=None, top_k=5):
+def execute_retrieval_evaluation(*, output_dir, limit=None, top_k=5, search_mode=None):
     dataset_path = ROOT / "evals" / "data_set.jsonl"
     cases = [
         case for case in load_cases(dataset_path, "input_question")
@@ -24,35 +24,36 @@ def execute_retrieval_evaluation(*, output_dir, limit=None, top_k=5):
     if not cases:
         raise ValueError("No retrieval cases with labeled evidence.")
     config = {**dotenv_values(ROOT / ".env"), **environ}
-    api_key = config.get("OPENAI_API_KEY")
+    mode = (search_mode or config.get("RAG_SEARCH_MODE") or "vector").strip().lower()
+    if mode not in RETRIEVAL_MODES:
+        raise ValueError("Configure RAG_SEARCH_MODE as vector, bm25, or hybrid.")
     db_url = config.get("SUPABASE_DB_URL")
-    if not api_key or not db_url:
-        raise ValueError("Retrieval evaluation requires OPENAI_API_KEY and SUPABASE_DB_URL.")
+    if not db_url:
+        raise ValueError("Retrieval evaluation requires SUPABASE_DB_URL.")
 
     run_id, run_dir = create_run_directory(output_dir)
     results = []
-    with (
-        OpenAI(api_key=api_key, timeout=60.0) as client,
-        (run_dir / "results.jsonl").open("w", encoding="utf-8") as sink,
-    ):
+    with (run_dir / "results.jsonl").open("w", encoding="utf-8") as sink:
         for case in cases:
             started = perf_counter()
             expected = set(case["expected_chunk_ids"])
             retrieved = []
             error = None
             try:
-                vector = embed_texts(client, [case["input"]])[0]
-                retrieved = [item.id for item in find_similar_chunks(db_url, vector, limit=top_k)]
+                vector = embed_query(case["input"]) if mode != "bm25" else None
+                retrieved = [item.id for item in search_chunks(db_url, case["input"], vector, mode=mode, limit=top_k)]
             except Exception as exc:
                 error = type(exc).__name__
             duration = perf_counter() - started
             overlap = expected.intersection(retrieved)
             result = {
                 "stage": "retrieval",
+                "search_mode": mode,
                 "case_id": case["id"],
                 "expected_chunk_ids": sorted(expected),
                 "retrieved_chunk_ids": retrieved,
                 "hit": bool(overlap),
+                "precision": len(overlap) / len(retrieved) if retrieved else 0.0,
                 "recall": len(overlap) / len(expected),
                 "passed": error is None and overlap == expected,
                 "error": error,
@@ -67,8 +68,11 @@ def execute_retrieval_evaluation(*, output_dir, limit=None, top_k=5):
     passed = sum(result["passed"] for result in results)
     report = {
         "run_id": run_id,
-        "provider": "openai",
-        "model": EMBEDDING_MODEL,
+        "search_mode": mode,
+        "chunking_strategy": STRUCTURE,
+        "provider": EMBEDDING_PROVIDER,
+        "embedding_model_revision": EMBEDDING_REVISION if mode != "bm25" else None,
+        "model": EMBEDDING_MODEL if mode != "bm25" else None,
         "limit": limit,
         "top_k": top_k,
         "summaries": [{
@@ -80,6 +84,7 @@ def execute_retrieval_evaluation(*, output_dir, limit=None, top_k=5):
             "pass_rate": passed / total,
             "valid_rate": valid / total,
             "hit_rate": sum(result["hit"] for result in results) / total,
+            "mean_precision": sum(result["precision"] for result in results) / total,
             "mean_recall": sum(result["recall"] for result in results) / total,
             "mean_duration_ms": round(sum(result["duration_ms"] for result in results) / total, 3),
             "mean_duration_seconds": sum(result["duration_seconds"] for result in results) / total,

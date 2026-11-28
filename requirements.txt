@@ -4,3 +4,7 @@ python-dotenv>=1,<2
 PyYAML>=6,<7
 google-genai>=1.75,<2
 psycopg[binary]>=3.2,<4
+huggingface-hub>=0.34,<2
+tokenizers>=0.21,<1
+numpy>=1.26,<3
+onnxruntime>=1.23.2,<2

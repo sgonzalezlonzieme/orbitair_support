@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from dotenv import dotenv_values
 
 from clients.errors import ProviderConfigurationError
+from entities.chunking import CHUNKING_STRATEGIES, STRUCTURE
 
 if TYPE_CHECKING:
     from services import TicketService
@@ -32,10 +33,15 @@ def get_ticket_service() -> "TicketService":
     if limit < 1:
         raise ProviderConfigurationError("Configure RAG_TOP_K as a positive integer.")
 
-    from configs.clients import get_openai_client
-    from services.retrieval_service import RetrievalService
+    from clients.embeddings import embed_query
+    from services.retrieval_service import RETRIEVAL_MODES, RetrievalService
 
-    def embed_query(text: str) -> list[float]:
-        return get_openai_client().embed_query(text)
+    mode = (config.get("RAG_SEARCH_MODE") or "vector").strip().lower()
+    if mode not in RETRIEVAL_MODES:
+        raise ProviderConfigurationError("Configure RAG_SEARCH_MODE as vector, bm25, or hybrid.")
 
-    return TicketService(retrieval=RetrievalService(db_url, embed_query, limit=limit))
+    strategy = (config.get("RAG_CHUNKING_STRATEGY") or STRUCTURE).strip().lower()
+    if strategy not in CHUNKING_STRATEGIES:
+        raise ProviderConfigurationError("Configure RAG_CHUNKING_STRATEGY as markdown_structure or token_window.")
+
+    return TicketService(retrieval=RetrievalService(db_url, embed_query, limit=limit, mode=mode, strategy=strategy))

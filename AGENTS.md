@@ -52,41 +52,44 @@ See [README setup](README.md#setup) for more platform details.
 - Configure `LLM_PROVIDER` and the corresponding `OPENAI_API_KEY` or
   `GEMINI_API_KEY` in the root `.env`. Test the CLI with
   `python src/main.py "Me cobraron dos veces el pasaje."`.
-- RAG defaults to off. Indexing and live retrieval need `OPENAI_API_KEY`
-  for embeddings even when Gemini handles ticket generation. They also need
-  `SUPABASE_DB_URL`, the PostgreSQL connection URI for the intended project.
+- RAG defaults to off. Indexing and live retrieval use local multilingual
+  E5 Small and need `SUPABASE_DB_URL` for the intended PostgreSQL project.
   Keep `.env` and connection credentials out of Git.
 
 ## Corpus indexing and RAG
 
 1. Apply any pending SQL files in [supabase/migrations](supabase/migrations)
    in timestamp order before indexing. The schema uses `pgvector` and links
-   `public.chunks.metadata` to `public.metadata.id`. Retrieval only searches
-   rows where `metadata.active` is true.
-2. Preview the index from the project root using the dry run below. The
-   three Markdown policies currently produce 90 fragments. The preview
-   makes zero API calls and zero database connections.
-3. Run the live indexer to populate a new schema or refresh the current
-   policies. It uses OpenAI `text-embedding-3-small` at 1536 dimensions.
-   A repeat run reuses unchanged embeddings and marks replaced or obsolete
-   versions inactive for documents in that run. The historical text and
-   vectors remain stored.
-4. Set `RAG_ENABLED=true` and optionally `RAG_TOP_K` in `.env` to search
-   the populated index after input moderation. The default top-k is five.
-   Inspect `metrics/retrieval.jsonl` for retrieval counts, cosine scores,
-   source references, and latency in milliseconds.
+   `public.chunks_e5.metadata` to `public.metadata_e5.id`. Retrieval only searches
+   rows where `metadata_e5.active` is true.
+2. Preview `markdown_structure` (90 fragments) or `token_window` (65
+   fragments, 200 E5 tokens with 40 overlap) using `--strategy`.
+   Both previews skip embedding inference and database access. The windowed
+   preview needs the E5 tokenizer.
+3. Run the indexer once per strategy. It uses local
+   `intfloat/multilingual-e5-small` at 384 dimensions. Reindexing reuses
+   unchanged vectors and retires obsolete rows within the selected strategy.
+   Historical OpenAI vectors and metadata remain in separate tables.
+4. Set `RAG_ENABLED=true` and choose `RAG_SEARCH_MODE=vector|bm25|hybrid`
+   and `RAG_CHUNKING_STRATEGY=markdown_structure|token_window` in `.env`.
+   Defaults are vector search, Markdown structure, and a top-k of five.
+   RRF combines the cosine and BM25 rankings in hybrid mode.
+   Inspect `metrics/retrieval.jsonl` for mode, ranking scores, source
+   references, and latency in milliseconds.
 
 ```bash
 python scripts/index_corpus.py --dry-run
-python scripts/index_corpus.py
+python scripts/index_corpus.py --check-model
+python scripts/index_corpus.py --strategy markdown_structure
+python scripts/index_corpus.py --strategy token_window
 python src/main.py "¿Puedo llevar equipaje de mano con tarifa Lite?"
 python evals/runner.py --local-security
 python evals/runner.py --retrieval --top-k 5
 ```
 
-Live indexing sends changed fragments to OpenAI and writes to Supabase.
-The ticket command makes provider calls. The retrieval eval sends labeled
-questions to OpenAI and reads the shared index. The local security eval
+First use downloads E5 weights from Hugging Face. Encoding runs locally.
+The live indexer writes to Supabase and the retrieval eval reads from it.
+The ticket command makes moderation and generation provider calls. The local security eval
 runs offline. See [README corpus indexing](README.md#corpus-indexing).
 
 ## Naming convention
@@ -101,7 +104,7 @@ runs offline. See [README corpus indexing](README.md#corpus-indexing).
 - `src/services/ticket_service.py` coordinates the three stages.
 - `scripts/index_corpus.py` reads `corpus/` and starts indexing.
   `src/clients/supabase/` owns index writes and similarity queries,
-  `src/clients/openai/embeddings.py` owns the embedding configuration,
+  `src/clients/embeddings.py` owns the embedding configuration,
   and `src/services/retrieval_service.py` coordinates query-time retrieval.
 - `src/entities/` contains data contracts and request/response models.
 - `prompts/` contains versioned instructions. `src/clients/prompts.py` selects
@@ -146,29 +149,25 @@ requests require separate evaluation.
 # Two cases per stage with active prompts
 .venv/bin/python evals/runner.py --all --limit 2
 
-# All 92 cases with active prompts
+# All 107 cases with active prompts
 .venv/bin/python evals/runner.py --all
 
-# Retrieval against ten labeled case sources
+# Retrieval against 25 golden questions
 .venv/bin/python evals/runner.py --retrieval --top-k 5
 
 # One stage, selected from input_moderation, input_question, or output
 .venv/bin/python evals/runner.py --stage input_question
-
-# Compare prompt versions for one stage
-.venv/bin/python evals/runner.py --stage input_question \
-  --prompt version_7_06_11.yaml --prompt version_11_23_11.yaml
 
 # All versions with two cases per stage and version
 .venv/bin/python evals/runner.py --all --all-prompts --limit 2
 ```
 
 - `--limit` takes the first N cases per stage for each variant. Selection follows
-  dataset order. The dataset currently contains 48 input, 40 classification, and
+  dataset order. The dataset currently contains 48 input, 55 classification, and
   4 output cases. With one prompt per stage, the limited example normally makes
-  6 calls and the full run makes 92. Retries and extra variants increase requests.
-- `--all` evaluates independent stages. `--all-prompts` includes historical
-  versions. Classifier v1 is incompatible with the current JSON contract.
+  6 calls and the full run makes 107. Retries and extra variants increase requests.
+- `--all` evaluates independent stages. `--all-prompts` includes every
+  available variant for the selected stages.
 - `--config PATH`, `--model MODEL_NAME`, and `--output-dir PATH` override the
   configuration, model for that run, and output directory respectively.
   The default prompts come from `prompts/active_prompts.yaml`.
@@ -188,15 +187,13 @@ requests require separate evaluation.
   dataset for this reason require a specific user request.
 - Organize each stage under `prompts/` into `zero_shot/`, `few_shots/`, and
   `chain_of_thought/`, keeping filenames unique per stage. The directory indicates
-  the predominant technique. Guided input analysis retains its baseline examples.
+  the predominant technique.
   Do not request disclosure of internal reasoning.
 - Identify techniques through directories and use version/date filenames without
-  technique suffixes. Guided-analysis candidates now include examples and combine
-  both techniques.
+  technique suffixes.
 - The OrbitAir versions in `prompts/active_prompts.yaml` are shared by both
   providers and eval defaults. Input moderation uses brief few-shot v8,
   classification uses brief few-shot v11 and output uses zero-shot v8.
-  Keep previous Nubbix prompts and decisions as historical material.
 - The OrbitAir selection is pending live evaluation. Character and word
   counts cannot establish token savings, model quality, safety, or latency.
 - Before proposing a replacement, compare the same cases for each stage under

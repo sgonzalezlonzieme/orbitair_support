@@ -19,7 +19,7 @@ class PromptSelectionTests(unittest.TestCase):
 
     def test_invalid_selection_is_rejected(self):
         cases = [
-            'input_moderation: version_4_06_11.yaml\n',
+            'input_moderation: version_8_23_11.yaml\n',
             'input_moderation: ../test.yaml\ninput_question: test.yaml\noutput: test.yaml\n',
             'input_moderation: null\ninput_question: test.yaml\noutput: test.yaml\n',
             'input_moderation: test.txt\ninput_question: test.yaml\noutput: test.yaml\n',
@@ -37,13 +37,17 @@ class PromptSelectionTests(unittest.TestCase):
 
     def test_selection_change_is_loaded_after_cache_reset(self):
         with tempfile.TemporaryDirectory() as directory:
-            config = Path(directory) / 'active_prompts.yaml'
-            config.write_text('input_moderation: version_4_06_11.yaml\ninput_question: version_7_06_11.yaml\noutput: version_1_01_11.yaml\n')
-            with patch.object(prompts, 'ACTIVE_PROMPTS_PATH', config):
+            root = Path(directory)
+            config = root / 'active_prompts.yaml'
+            stage = root / 'prompts' / 'input_question'
+            stage.mkdir(parents=True)
+            (stage / 'first.yaml').write_text('instructions: First prompt\n')
+            (stage / 'second.yaml').write_text('instructions: Second prompt\n')
+            config.write_text('input_moderation: input.yaml\ninput_question: first.yaml\noutput: output.yaml\n')
+            with patch.object(prompts, 'ACTIVE_PROMPTS_PATH', config), \
+                 patch.object(prompts, '__file__', str(root / 'src' / 'clients' / 'prompts.py')):
                 prompts.get_active_prompts.cache_clear()
-                first = prompts._load_instructions()
-                config.write_text(config.read_text().replace('version_7_06_11', 'version_4_31_10'))
+                self.assertEqual(prompts._load_instructions(), 'First prompt')
+                config.write_text(config.read_text().replace('first.yaml', 'second.yaml'))
                 prompts.get_active_prompts.cache_clear()
-                second = prompts._load_instructions()
-                self.assertNotEqual(first, second)
-                self.assertEqual(second, prompts._load_instructions('input_question', 'version_4_31_10.yaml'))
+                self.assertEqual(prompts._load_instructions(), 'Second prompt')

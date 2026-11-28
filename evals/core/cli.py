@@ -25,6 +25,7 @@ def main(argv=None):
     parser.add_argument("--prompt", action="append", help="YAML filename in the selected stage folder; repeat to compare")
     parser.add_argument("--all-prompts", action="store_true", help="Compare every YAML version, including legacy contracts")
     parser.add_argument("--limit", type=int, help="Use the first N cases per stage")
+    parser.add_argument("--search-mode", choices=("vector", "bm25", "hybrid"), help="Override RAG_SEARCH_MODE for --retrieval")
     parser.add_argument("--top-k", type=int, help="Results per search for --retrieval (default: 5)")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH, help="Evaluation provider/model YAML")
     parser.add_argument("--model", help="Override the model in the evaluation config")
@@ -36,6 +37,8 @@ def main(argv=None):
     if args.prompt and (args.all or args.all_prompts):
         parser.error("--prompt requires --stage and cannot be combined with --all-prompts")
 
+    if args.search_mode and not args.retrieval:
+        parser.error("--search-mode requires --retrieval")
     if args.top_k is not None and (not args.retrieval or args.top_k < 1):
         parser.error("--top-k requires --retrieval and a positive integer")
     if args.retrieval and (args.prompt or args.all_prompts or args.model or args.config != DEFAULT_CONFIG_PATH):
@@ -54,10 +57,11 @@ def main(argv=None):
 
         try:
             report, run_dir = execute_retrieval_evaluation(
-                output_dir=args.output_dir, limit=args.limit, top_k=args.top_k or 5
+                output_dir=args.output_dir, limit=args.limit, top_k=args.top_k or 5,
+                search_mode=args.search_mode
             )
         except (ValueError, OSError):
-            parser.error("Check the retrieval dataset, OpenAI key, Supabase connection, and output directory")
+            parser.error("Check RAG_SEARCH_MODE, the retrieval dataset, Supabase connection, and output directory")
     else:
         try:
             config = load_eval_config(args.config, model=args.model)

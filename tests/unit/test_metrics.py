@@ -207,20 +207,19 @@ class ReadableMetricsTests(unittest.TestCase):
         import hashlib
         from clients.prompts import _load_instructions
         active = _load_instructions()
-        candidate = _load_instructions('input_question', 'version_5_06_11.yaml')
         with tempfile.TemporaryDirectory() as directory, patch.object(metrics, 'METRICS_DIR', Path(directory)):
-            first = metrics.record_openai_metrics(MetricsTests().response(), 1, stage='generation', instructions=candidate)
+            first = metrics.record_openai_metrics(MetricsTests().response(), 1, stage='generation', instructions=active)
             second = metrics.record_gemini_metrics(GeminiMetricsTests().response(), 1, stage='generation',
                                                   requested_model='test', instructions=active)
-            self.assertEqual(first['prompt_file'], 'prompts/input_question/few_shots/version_5_06_11.yaml')
+            self.assertEqual(first['prompt_file'], 'prompts/input_question/few_shots/version_11_23_11.yaml')
             self.assertEqual(second['prompt_file'], 'prompts/input_question/few_shots/version_11_23_11.yaml')
-            self.assertEqual(first['prompt_sha256'], hashlib.sha256(candidate.encode()).hexdigest())
-            self.assertNotEqual(first['prompt_sha256'], second['prompt_sha256'])
-            self.assertEqual(first['system_prompt'], {'stage': 'input_question', 'version': 'version_5_06_11'})
+            self.assertEqual(first['prompt_sha256'], hashlib.sha256(active.encode()).hexdigest())
+            self.assertEqual(first['prompt_sha256'], second['prompt_sha256'])
+            self.assertEqual(first['system_prompt'], {'stage': 'input_question', 'version': 'version_11_23_11'})
             self.assertEqual(second['system_prompt'], {'stage': 'input_question', 'version': 'version_11_23_11'})
             custom = metrics.record_openai_metrics(MetricsTests().response(), 1, stage='generation', instructions='custom')
             self.assertIsNone(custom['prompt_file'])
             self.assertEqual(custom['system_prompt'], {'stage': 'input_question', 'version': None})
             self.assertEqual(custom['prompt_sha256'], hashlib.sha256(b'custom').hexdigest())
             raw = (Path(directory) / 'input_question.jsonl').read_text()
-            self.assertNotIn('Sos un clasificador', raw)
+            self.assertNotIn(active.splitlines()[0], raw)
