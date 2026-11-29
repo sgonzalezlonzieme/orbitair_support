@@ -33,7 +33,8 @@ def write_comparison(run_dir, report):
     fields = ["stage", "prompt", "provider", "model", "total", "pass_rate", "accuracy",
               "valid_rate", "mean_duration_ms", "mean_duration_seconds", "top_k", "hit_rate", "mean_recall", "prompt_tokens", "completion_tokens",
               "total_tokens", "cost_usd", "cases_with_usage", "cases_with_cost",
-              "prompt_sha256", "dataset_sha256", "search_mode", "mean_precision"]
+              "prompt_sha256", "dataset_sha256", "search_mode", "mean_precision", "chunking_strategy", "mean_groundedness", "abstained",
+              "correctness_rate", "completeness_rate"]
     with (run_dir / "comparison.csv").open("w", encoding="utf-8", newline="") as sink:
         writer = csv.DictWriter(sink, fieldnames=fields, lineterminator="\n")
         writer.writeheader()
@@ -41,6 +42,7 @@ def write_comparison(run_dir, report):
             row = {field: summary.get(field) for field in fields}
             row.update(provider=report["provider"], model=report["model"], top_k=report.get("top_k"))
             row["search_mode"] = report.get("search_mode")
+            row["chunking_strategy"] = report.get("chunking_strategy")
             for field in ("prompt_tokens", "completion_tokens", "total_tokens", "cost_usd"):
                 row[field] = summary["metadata"][field]
             writer.writerow(row)

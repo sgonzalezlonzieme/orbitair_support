@@ -26,8 +26,10 @@ errors (missing keys, HTTP 401/403, and invalid or expired keys identified by
 Gemini), transient errors, and exhausted validation retries. Each new stage
 tries the selected primary first. Both providers use the shared project prompts.
 
-Pydantic validates the contracts. Print only the final validated JSON envelope
-with `task_type`, reviewed `result`, and request-local usage `metadata`. If any
+Pydantic validates the contracts. By default, print the final M2 JSON with `user_question`, `system_answer`, and
+`chunks_related` with validated citations. The original support-ticket
+envelope and request-local usage are available through `--legacy-output`.
+Use `--format text` for the passenger answer without citation markers. If any
 stage fails, never display an unreviewed draft. Diagnostics go to stderr and
 must avoid exposing tickets, responses, or credentials.
 
@@ -49,12 +51,15 @@ On Windows PowerShell use `py -m venv .venv`,
 `.env` is missing. After activation, `python` uses the virtual environment.
 See [README setup](README.md#setup) for more platform details.
 
-- Configure `LLM_PROVIDER` and the corresponding `OPENAI_API_KEY` or
-  `GEMINI_API_KEY` in the root `.env`. Test the CLI with
+- Configure the provider key and `SUPABASE_DB_URL` in the root `.env`.
+  The template selects Gemini. After loading the corpus index, run
   `python src/main.py "Me cobraron dos veces el pasaje."`.
-- RAG defaults to off. Indexing and live retrieval use local multilingual
+- The environment template enables hybrid RAG with Markdown structure.
+  Indexing and live retrieval use local multilingual
   E5 Small and need `SUPABASE_DB_URL` for the intended PostgreSQL project.
-  Keep `.env` and connection credentials out of Git.
+  Keep `.env` and connection credentials out of Git. Reviewers can start
+  their own Supabase stack and rebuild the index from the checked-in corpus.
+  See [local database setup](README.md#run-on-your-own-machine-without-the-hosted-database-password).
 
 ## Corpus indexing and RAG
 
@@ -72,8 +77,9 @@ See [README setup](README.md#setup) for more platform details.
    Historical OpenAI vectors and metadata remain in separate tables.
 4. Set `RAG_ENABLED=true` and choose `RAG_SEARCH_MODE=vector|bm25|hybrid`
    and `RAG_CHUNKING_STRATEGY=markdown_structure|token_window` in `.env`.
-   Defaults are vector search, Markdown structure, and a top-k of five.
-   RRF combines the cosine and BM25 rankings in hybrid mode.
+   The environment template selects hybrid search, Markdown structure, and a top-k of five.
+   RRF combines the cosine and BM25 rankings in hybrid mode. Hybrid BM25
+   expands common passenger synonyms with terms used by the policies.
    Inspect `metrics/retrieval.jsonl` for mode, ranking scores, source
    references, and latency in milliseconds.
 
@@ -84,7 +90,8 @@ python scripts/index_corpus.py --strategy markdown_structure
 python scripts/index_corpus.py --strategy token_window
 python src/main.py "¿Puedo llevar equipaje de mano con tarifa Lite?"
 python evals/runner.py --local-security
-python evals/runner.py --retrieval --top-k 5
+python evals/runner.py --retrieval --top-k 5 --chunking-strategy markdown_structure
+python evals/runner.py --retrieval --top-k 5 --chunking-strategy token_window
 ```
 
 First use downloads E5 weights from Hugging Face. Encoding runs locally.
@@ -120,9 +127,9 @@ runs offline. See [README corpus indexing](README.md#corpus-indexing).
   existing seconds fields available for consumers and preserve historical
   records. Eval reports use `duration_ms` and `mean_duration_ms`.
 - `tests/` contains unit and integration tests with mocked APIs.
-- Keep all eval cases in `evals/data_set.jsonl`, with `id` and `stage` fields.
-  Create separate per-stage datasets only at the user's request.
-- `evals/` contains the unified dataset and sequential OpenAI or Gemini runner
+- Keep ordinary stage evals in `evals/data_set.jsonl` and the 40 RAG reference
+  cases in `evals/golden_dataset.jsonl`. Both files use `id` and `stage` fields.
+- `evals/` contains the evaluation datasets and sequential OpenAI or Gemini runner
   for comparing prompt variants by stage. `runner.py` is the minimal entry point
   and `core/cli.py` coordinates the CLI. `core/stages.py`, `core/dataset.py`,
   `core/planning.py`, `core/scoring.py`, `core/execution.py`, and `core/reports.py`
@@ -149,11 +156,14 @@ requests require separate evaluation.
 # Two cases per stage with active prompts
 .venv/bin/python evals/runner.py --all --limit 2
 
-# All 107 cases with active prompts
+# All 82 stage cases with active prompts
 .venv/bin/python evals/runner.py --all
 
-# Retrieval against 25 golden questions
+# Retrieval against 40 golden questions
 .venv/bin/python evals/runner.py --retrieval --top-k 5
+
+# Correctness and completeness against the 40 golden references
+.venv/bin/python evals/runner.py --correctness --search-mode hybrid --chunking-strategy markdown_structure --top-k 5
 
 # One stage, selected from input_moderation, input_question, or output
 .venv/bin/python evals/runner.py --stage input_question
@@ -163,9 +173,9 @@ requests require separate evaluation.
 ```
 
 - `--limit` takes the first N cases per stage for each variant. Selection follows
-  dataset order. The dataset currently contains 48 input, 55 classification, and
+  dataset order. The dataset currently contains 48 input, 30 classification, and
   4 output cases. With one prompt per stage, the limited example normally makes
-  6 calls and the full run makes 107. Retries and extra variants increase requests.
+  6 calls and the full run makes 82. Retries and extra variants increase requests.
 - `--all` evaluates independent stages. `--all-prompts` includes every
   available variant for the selected stages.
 - `--config PATH`, `--model MODEL_NAME`, and `--output-dir PATH` override the
@@ -193,8 +203,8 @@ requests require separate evaluation.
   technique suffixes.
 - The OrbitAir versions in `prompts/active_prompts.yaml` are shared by both
   providers and eval defaults. Input moderation uses brief few-shot v8,
-  classification uses brief few-shot v11 and output uses zero-shot v8.
-- The OrbitAir selection is pending live evaluation. Character and word
+  classification uses brief few-shot v12 and output uses zero-shot v9.
+- A live cited query passed. Full prompt comparisons are pending. Character and word
   counts cannot establish token savings, model quality, safety, or latency.
 - Before proposing a replacement, compare the same cases for each stage under
   the same provider/model conditions and record the evidence and decision in

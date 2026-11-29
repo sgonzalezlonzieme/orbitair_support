@@ -90,7 +90,8 @@ class EvalConfigTests(unittest.TestCase):
                 self.assertEqual(call.kwargs['config'].max_output_tokens, 123)
             self.assertEqual([call.kwargs['config'].response_json_schema['title'] for call in calls],
                              ['GeminiModerationOutput', 'GeminiTicketOutput', 'GeminiOutputModerationOutput'])
-            for filename in metrics.STAGE_FILES.values():
+            for stage in ("input", "generation", "output"):
+                filename = metrics.STAGE_FILES[stage]
                 row = json.loads((metrics.METRICS_DIR / filename).read_text())
                 self.assertEqual(row['provider'], 'gemini')
                 self.assertIsNotNone(row['prompt_file'])

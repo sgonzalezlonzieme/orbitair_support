@@ -8,7 +8,7 @@ from clients.result import ProviderResponse
 from entities.chunking import STRUCTURE, TOKEN_WINDOW
 from entities.retrieval import RetrievedChunk
 from services.retrieval_service import RetrievalService
-from services.retrieval_ranking import fuse_rankings, rank_bm25
+from services.retrieval_ranking import expand_lexical_query, fuse_rankings, rank_bm25
 from services.ticket_service import InputRejectedError, TicketService
 
 
@@ -62,6 +62,21 @@ class RetrievalTests(unittest.TestCase):
         self.assertEqual(record.call_args.kwargs["mode"], "bm25")
         self.assertIsNone(record.call_args.kwargs["embedding_latency_s"])
         self.assertEqual(rank_bm25("inexistente", [policy]), [])
+
+    def test_hybrid_lexical_expansion_uses_policy_vocabulary(self):
+        self.assertEqual(
+            expand_lexical_query("¿Reintegro por mi valija con un cargador portátil?"),
+            "¿Reintegro por mi valija con un cargador portátil? power banks equipaje reembolso",
+        )
+        self.assertEqual(expand_lexical_query("¿Qué incluye Lite?"), "¿Qué incluye Lite?")
+
+    def test_policy_aliases_distinguish_lost_baggage_and_airport_changes(self):
+        lost = "Me confirmaron que no podrán localizar mi maleta."
+        delayed = "Mi valija todavía no aparece en la cinta."
+        airport_change = "Me cambiaron el vuelo de EZE a AEP."
+        self.assertTrue(expand_lexical_query(lost).endswith("equipaje perdido"))
+        self.assertEqual(expand_lexical_query(delayed), delayed + " equipaje")
+        self.assertTrue(expand_lexical_query(airport_change).endswith("cambio de horario involuntario"))
 
     def test_hybrid_fuses_rank_positions_and_applies_final_limit(self):
         first = RetrievedChunk("DOC::1", "Valija", "DOC", "1", 0, 0.1)

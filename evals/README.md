@@ -42,6 +42,7 @@ evals/
 ├── runner.py
 ├── config.yaml
 ├── data_set.jsonl
+├── golden_dataset.jsonl
 ├── README.md
 └── core/
     ├── cli.py
@@ -70,7 +71,7 @@ evals/
 
 The flow is `runner → core/cli → planning → dataset/prompts → execution → scoring/reports`.
 Individual results are written during execution. The summary is written at the
-end. All cases remain in the single `data_set.jsonl` file.
+end. Ordinary stage cases are in `data_set.jsonl`.
 
 Both providers use the same scoring criteria and result formats. The summary
 identifies the selected provider (`openai` or `gemini`) and requested model.
@@ -112,8 +113,8 @@ technique subdirectories. Filenames must be unique within the stage.
 
 Each result must first be complete, unrefused, and valid against its stage's
 Pydantic contract. Errors count in the denominator of the pass rate.
-The dataset contains 107 cases with an `id` and `stage`, filtered by stage from
-one file. There are 55 classification cases, 4 output review cases, and 48 input
+The dataset contains 82 cases with an `id` and `stage`, filtered by stage from
+one file. There are 30 classification cases, 4 output review cases, and 48 input
 moderation cases. The latter include 8 original cases, 16 synthetic attacks,
 and 4 legitimate defensive controls, plus 20 local-filter regression cases
 (14 rule examples, 5 benign controls and 1 report mixed with a direct instruction).
@@ -138,35 +139,62 @@ checks, with a fixed dataset per stage.
 
 ## OrbitAir retrieval
 
-The golden dataset is the subset of 25 classification cases in
-`data_set.jsonl` with `expected_chunk_ids`. Each case also includes a
+The 40 cases in `golden_dataset.jsonl` are used by retrieval and groundedness.
+Each case includes `expected_chunk_ids` for the Markdown structure index, a
 reference answer, a question type, and verbatim evidence with document code
 and section. Coverage includes direct questions, paraphrases, codes, close
 distractors, and cross-document questions.
 
-The current runner scores the expected IDs against the Markdown-structure
-index regardless of `RAG_CHUNKING_STRATEGY`. The source excerpts are stable labels for comparing different cuts
-of the corpus when a second chunking strategy is available.
+The runner scores verbatim excerpts for both indexes. Coverage requires
+a full excerpt in a chunk from the correct document after normalization of
+case and whitespace. Precision counts returned chunks covering at least
+one excerpt. Recall counts distinct expected excerpts covered. The runner
+also reports hit rate, full-coverage pass rate, and latency.
 
 ```bash
-.venv/bin/python evals/runner.py --retrieval --top-k 5
+.venv/bin/python evals/runner.py --retrieval --search-mode hybrid --top-k 5 --chunking-strategy markdown_structure
+.venv/bin/python evals/runner.py --retrieval --search-mode hybrid --top-k 5 --chunking-strategy token_window
 ```
 
-The runner uses `RAG_SEARCH_MODE` from the environment or `.env`.
-Use `--search-mode` to override it for one run. Compare the same cases and
-`top_k` across the three modes:
+`--search-mode` overrides `RAG_SEARCH_MODE`. `--chunking-strategy` defaults to
+`markdown_structure`. These runs search Supabase using local E5 without
+calling a language model API.
+
+## Groundedness
+
+Run the active answer pipeline and judge the final answer against its cited
+chunks. The [judge prompt](../prompts/groundedness/zero_shot/version_1_28_11.yaml)
+splits the answer into factual claims. Groundedness is the fraction marked
+supported. The report shows how many answers were scored, how many abstained,
+and how many requests errored. An abstention has no score. Log files include
+counts and chunk IDs, while the judge receives the answer and cited excerpts.
 
 ```bash
-.venv/bin/python evals/runner.py --retrieval --search-mode vector --top-k 5
-.venv/bin/python evals/runner.py --retrieval --search-mode bm25 --top-k 5
-.venv/bin/python evals/runner.py --retrieval --search-mode hybrid --top-k 5
+.venv/bin/python evals/runner.py --groundedness --search-mode hybrid --chunking-strategy markdown_structure --top-k 5 --limit 1
 ```
 
-Each mode reads the active corpus from Supabase using `SUPABASE_DB_URL`.
-Vector and hybrid modes encode questions locally with E5. The reports include
-hit rate, mean precision (expected IDs among returned IDs), mean recall
-(expected IDs found), full-recall pass rate, and latency. The runner does
-not call the answer generator. Retrieval failures remain in the denominator.
+The provider and model come from `evals/config.yaml` or `--config`. Use the
+same settings and case selection for both strategies. Remove `--limit` to run
+all 40 questions for the selected index. Each answered case normally calls
+the configured language model four times, including moderation and judging.
+
+
+## Correctness and completeness
+
+Run the final answer pipeline and compare each answer against
+`expected_answer` in the golden dataset. The [judge prompt](../prompts/correctness/zero_shot/version_1_29_11.yaml)
+receives the question, generated answer, and reference. It accepts equivalent
+wording and checks that the answer is factually correct and covers every
+material part of the question. A case only passes if both conditions are
+met. Abstentions and execution errors count as failures in the denominator.
+Reports store verdicts and IDs without copying the answers or references.
+
+```bash
+.venv/bin/python evals/runner.py --correctness --search-mode hybrid --chunking-strategy markdown_structure --top-k 5
+```
+
+The evaluator uses the provider in `evals/config.yaml` or `--config`.
+Each answered case normally makes four model calls including the judge.
 
 ## Results and comparison
 

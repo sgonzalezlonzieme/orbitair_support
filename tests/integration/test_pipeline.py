@@ -5,6 +5,8 @@ import logging
 import unittest
 from unittest.mock import Mock, patch
 
+from entities.retrieval import RetrievedChunk
+from services.ticket_service import NO_EVIDENCE, TicketService
 from tests.support import response_body, ticket_output
 import main
 from configs import clients as factory
@@ -14,7 +16,7 @@ from clients.openai import open_ai_configs as config
 
 
 class PipelineIntegrationTests(unittest.TestCase):
-    def run_pipeline(self, responses, arguments=None, user_input='', gemini_config=None):
+    def run_pipeline(self, responses, arguments=None, user_input='', gemini_config=None, *, legacy=True, retrieval=None):
         close_llm_client()
         config.get_settings.cache_clear()
         settings={'OPENAI_API_KEY':'test-key','OPENAI_MODEL':'gpt-6-luna',
@@ -37,7 +39,8 @@ class PipelineIntegrationTests(unittest.TestCase):
                  patch('clients.openai.open_ai_configs.dotenv_values',return_value=settings), \
                  patch('clients.gemini.settings.dotenv_values',return_value=gemini_config or {}), \
                  patch('clients.gemini.gemini_client.dotenv_values',return_value=gemini_config or {}), \
-                 patch('sys.argv',['main.py',*(arguments if arguments is not None else ['Problema de acceso a OrbitAir Plus'])]), \
+                 patch('main.get_ticket_service', return_value=TicketService(retrieval)), \
+                 patch('sys.argv',['main.py', *(['--legacy-output'] if legacy else []), *(arguments if arguments is not None else ['Problema de acceso a OrbitAir Plus'])]), \
                  patch('sys.stdin',io.StringIO(user_input)), \
                  redirect_stdout(stdout),redirect_stderr(stderr):
                 sdk.return_value.responses.create.side_effect=wrapped
@@ -87,6 +90,57 @@ class PipelineIntegrationTests(unittest.TestCase):
         for call in calls:
             self.assertIs(call['text']['format']['strict'],True)
             self.assertIs(call['text']['format']['schema']['additionalProperties'],False)
+
+    def test_default_cli_returns_only_reviewed_answer_and_real_citations(self):
+        match = RetrievedChunk("DOC::1", "Texto de la política.", "DOC", "1", 0, 0.2)
+        retrieval = Mock()
+        retrieval.retrieve.return_value = [match]
+        responses = [
+            response_body('{"allowed":true}'),
+            response_body(json.dumps(ticket_output(answer="Borrador [DOC::1]"))),
+            response_body('{"answer":"Respuesta revisada [DOC::1].","actions":[]}'),
+        ]
+        code, out, _, calls = self.run_pipeline(responses, legacy=False, retrieval=retrieval)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out), {
+            "user_question": "Problema de acceso a OrbitAir Plus",
+            "system_answer": "Respuesta revisada [1].",
+            "chunks_related": [{
+                "chunk_id": "DOC::1", "source": "DOC", "section": "1",
+                "content": "Texto de la política.", "score": 0.8,
+            }],
+        })
+        self.assertEqual(json.loads(calls[1]["input"])["corpus_context"][0]["chunk_id"], match.id)
+
+    def test_text_format_displays_only_the_passenger_answer(self):
+        retrieval = Mock()
+        retrieval.retrieve.return_value = [
+            RetrievedChunk("DOC::1", "# Política de Equipaje\nTexto.", "DOC", "1", 0, 0.2),
+            RetrievedChunk("TAR::token_window::001", "Texto sin encabezado.", "TAR", "2", 1, 0.3),
+        ]
+        answer = "Se admite [DOC::1]. Consultá las condiciones [TAR::token_window::001] [DOC::1]."
+        responses = [
+            response_body('{"allowed":true}'),
+            response_body(json.dumps(ticket_output(answer=answer))),
+            response_body(json.dumps({"answer": answer, "actions": []})),
+        ]
+        code, out, err, calls = self.run_pipeline(
+            responses, ["--format", "text", "Consulta"], legacy=False, retrieval=retrieval
+        )
+        self.assertEqual(code, 0)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(out.strip(), "Se admite. Consultá las condiciones.")
+        self.assertNotIn(" | INFO", err)
+
+    def test_default_cli_abstains_when_citations_are_unverified(self):
+        retrieval = Mock()
+        retrieval.retrieve.return_value = [RetrievedChunk("DOC::1", "Política", "DOC", "1", 0)]
+        responses = self.valid_bodies()
+        responses[-1] = response_body('{"answer":"Afirmación [DOC::1].","actions":[]}')
+        code, out, _, _ = self.run_pipeline(responses, legacy=False, retrieval=retrieval)
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out)["system_answer"], NO_EVIDENCE)
+        self.assertEqual(json.loads(out)["chunks_related"], [])
 
     def test_denied_input_uses_one_call_and_spanish_message(self):
         code,out,err,calls=self.run_pipeline([response_body('{"allowed":false}')])

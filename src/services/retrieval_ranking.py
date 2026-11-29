@@ -13,11 +13,37 @@ TOKEN = re.compile(r"[^\W_]+")
 BM25_K1 = 1.2
 BM25_B = 0.75
 RRF_K = 60
+BAGGAGE_TERMS = {"equipaje", "valija", "maleta"}
+BAGGAGE_LOSS = re.compile(r"\b(?:perdid[oa]s?|no (?:va[n]? a|podran?) (?:encontrar|localizar))\b")
+SCHEDULE_CHANGE_TERMS = {"cambio", "cambiaron", "movio", "reprogramo", "adelanto", "atraso"}
+LEXICAL_ALIASES = (
+    (("cargador portatil", "bateria externa", "power bank"), "power banks"),
+    (("valija", "maleta"), "equipaje"),
+    (("reintegro", "devolucion", "devolver"), "reembolso"),
+)
 
 
 def _terms(text: str) -> list[str]:
     normalized = unicodedata.normalize("NFD", text.casefold())
     return TOKEN.findall("".join(char for char in normalized if not unicodedata.combining(char)))
+
+
+def expand_lexical_query(query: str) -> str:
+    terms = _terms(query)
+    words = set(terms)
+    normalized = " " + " ".join(terms) + " "
+    aliases = [
+        canonical for variants, canonical in LEXICAL_ALIASES
+        if any(f" {variant} " in normalized for variant in variants)
+    ]
+    if words & BAGGAGE_TERMS and BAGGAGE_LOSS.search(normalized):
+        aliases.append("equipaje perdido")
+
+    airport_change = "aeropuerto" in words or {"aep", "eze"} <= words
+    if airport_change and words & SCHEDULE_CHANGE_TERMS:
+        aliases.append("cambio de horario involuntario")
+
+    return " ".join([query, *aliases])
 
 
 def rank_bm25(query: str, chunks: Sequence[RetrievedChunk]) -> list[RetrievedChunk]:

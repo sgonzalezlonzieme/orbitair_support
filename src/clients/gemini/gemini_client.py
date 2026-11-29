@@ -57,7 +57,8 @@ class GeminiClient(LLMClient):
         """Evaluate explicit instructions/schema without the CLI prompt selection."""
         stage = {
             "eval_input_moderation": "input", "eval_input_question": "generation",
-            "eval_output": "output",
+            "eval_output": "output", "eval_groundedness": "groundedness",
+            "eval_correctness": "correctness",
         }[schema_name]
         return self._send(text, instructions, output_model, stage=stage)
 

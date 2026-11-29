@@ -36,3 +36,21 @@ class TicketResponse(BaseModel):
     task_type: Literal["support_ticket"] = "support_ticket"
     result: TicketOutput
     metadata: UsageMetadata
+
+
+class RelatedChunk(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    chunk_id: str
+    source: str
+    section: str | None
+    content: str
+    score: float
+
+
+class RagAnswer(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    user_question: str
+    system_answer: str
+    chunks_related: list[RelatedChunk]

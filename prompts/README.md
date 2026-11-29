@@ -1,10 +1,10 @@
 # Prompt review and variants
 
 The active OrbitAir selection is [input v8](input_moderation/few_shots/version_8_23_11.yaml),
-[classification v11](input_question/few_shots/version_11_23_11.yaml), and
-[output v8](output/zero_shot/version_8_23_11.yaml). Both providers and prompt
+[classification v12](input_question/few_shots/version_12_28_11.yaml), and
+[output v9](output/zero_shot/version_9_28_11.yaml). Both providers and prompt
 evals use the same [selection file](active_prompts.yaml). Restart the CLI to
-load prompt changes. Live evaluation of the OrbitAir prompts is pending.
+load prompt changes. A live cited query passed. Full model-quality and safety comparisons are pending.
 
 ## Contracts and rules
 
@@ -16,12 +16,17 @@ load prompt changes. Live evaluation of the OrbitAir prompts is pending.
   from 0 to 1. Out-of-scope questions receive `other`, a brief scope explanation,
   and empty actions. Actions are suggestions for a human agent. Facts and
   commitments must be supported by the available information. Relevant policy
-  excerpts are cited by document code and section.
+  excerpts are cited by the exact chunk ID in brackets.
 - Output review receives the draft's `answer` and `actions` and returns those two
   revised fields. It removes personal data, private identifiers, secrets,
   offensive language, unsafe recommendations, and unsupported claims. It directs
   users to secure official channels, preserves appropriate content, and defines
   a safe alternative response with empty actions when necessary.
+
+[The groundedness judge](groundedness/zero_shot/version_1_28_11.yaml) is used in
+evaluations. It checks each factual claim against the cited excerpt.
+The [correctness judge](correctness/zero_shot/version_1_29_11.yaml) compares
+the final answer with the golden reference for factual correctness and completeness.
 
 ## Comparing variants
 

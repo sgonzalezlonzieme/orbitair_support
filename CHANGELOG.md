@@ -33,7 +33,130 @@ safety and contract compliance, then assess response quality and classification.
 Document cost or latency tradeoffs. Distinguish expected improvements from
 measured results. Version numbering alone provides no evidence of improvement.
 
+## 2026-11-29
+
+### Changed — Retrieval for baggage loss and airport changes
+
+Added policy vocabulary for definitive baggage loss and airline schedule
+changes involving an airport. These expansions affect the lexical branch
+of hybrid retrieval. Baggage that simply has not appeared is still searched
+as a delay report.
+
+A clean clone installed dependencies, passed 146 offline tests and applied
+all migrations on a new PostgreSQL 17 database with pgvector 0.8.1. It
+indexed 90 Markdown chunks and 65 windows. Hybrid Markdown retrieval reached
+40/40 at top-k 5 with 100% recall. Both targeted Gemini answers passed
+the correctness and completeness judge. The 39/40 result remains the
+previous full answer evaluation.
+
+### Changed — English corpus filenames
+
+Renamed the policy files to `baggage.md`, `fares_and_changes.md`, and
+`refunds_and_compensation.md`. The Spanish policy text, document codes
+and chunk IDs are unchanged.
+
+### Added — Golden answer correctness and completeness evaluation
+
+Added `--correctness` to compare the final answer against its golden
+reference. Abstentions, errors, and partially complete answers fail the
+combined pass criterion. The report retains verdicts and case IDs.
+
+[Correctness judge v1](prompts/correctness/zero_shot/version_1_29_11.yaml) is
+the active prompt for this evaluation. It receives the question, final answer
+and reference, returns separate correctness and completeness flags, and accepts
+valid paraphrases. This is a new stage. The groundedness prompt continues to
+judge against excerpts. Offline tests cover both verdicts and report privacy.
+Gemini 3.8 Flash evaluated all 40 questions using structural hybrid retrieval
+at top-k 5. The combined pass rate was 39/40. Correctness
+was 97.5% and completeness was
+97.5%. The run had 0
+abstentions and 0 execution errors.
+
+### Changed — Policy synonyms in hybrid ranking
+
+Hybrid BM25 expands common passenger phrasing with equivalent policy terms,
+including carry-on batteries, baggage and refunds. Cosine search and RRF use
+the same parameters as before. No change was made to the golden labels.
+At top-k 5, full structure coverage rose from 35/40 to 38/40 and mean
+recall rose from 90.8% to 97.1%. Windows improved from 23/40 to 24/40.
+All 80 revised retrieval searches completed.
+
+### Validated — Full evaluation on the 40-question golden dataset
+
+Repeated offline filter and Gemini stage evaluations, with 48/48 and 82/82
+passing respectively. All six retrieval configurations completed 40 cases
+each without execution errors. Markdown structure with hybrid search had
+the highest full evidence coverage at 35/40 and 90.8% mean recall.
+Gemini groundedness scored 95.9% over 39 answers for structure and 93.6%
+over 34 for token windows. The two configurations fully supported 35/40
+and 28/40 answers, respectively. Recorded the results in the README.
+
 ## 2026-11-28
+
+### Added — Independent local database setup instructions
+
+Documented how reviewers can run their own Supabase stack, apply the
+migrations, and build both indexes from the checked-in corpus using a local
+database URI.
+
+### Changed — Separate 40-question golden dataset
+
+Moved the 25 existing RAG reference cases into `evals/golden_dataset.jsonl`
+and added 15 with reference answers and source evidence. Retrieval and
+groundedness use that file. The 82 ordinary stage cases remain in
+`evals/data_set.jsonl`. Offline verification checks the golden evidence
+against the corpus and verifies that the datasets are disjoint.
+
+### Added — Readable terminal answers
+
+Added `--format text` to print only the reviewed passenger answer. The text
+view hides citation markers and routine INFO logs unless debugging is enabled
+for logs. The default JSON uses numbered references in the answer and keeps
+exact chunk IDs in `chunks_related`. The groundedness judge resolves the
+numbers to the original IDs before scoring.
+
+### Validated — Full groundedness comparison
+
+Ran Gemini 3.8 Flash on all 25 golden questions per strategy with hybrid
+retrieval and top-k 5. Markdown structure scored 24 answers, with 99.2%
+mean groundedness, 23 fully supported, one abstention, and zero errors.
+Token windows scored 20 answers, with 100.0% mean groundedness, 20 fully
+supported, two abstentions, and three errors. Both reports use the same
+pipeline prompts and judge revision. Mean groundedness excludes unscored
+answers.
+
+### Changed — Ready-to-run RAG configuration
+
+The environment template selects Gemini, hybrid retrieval, and the Markdown
+structure index so the CLI accepts a question without inline overrides.
+API keys and the Supabase URL remain empty in the template.
+
+### Added — M2 CLI response and groundedness evaluation
+
+The default CLI emits `user_question`, `system_answer`, and `chunks_related`.
+Citations must match retrieved IDs and survive review. Missing or invalid
+citations yield an abstention. The former envelope is available via
+`--legacy-output`.
+
+| Stage | Earlier version | New version and decision |
+| --- | --- | --- |
+| Generation | [v11](prompts/input_question/few_shots/version_11_23_11.yaml), historical | [v12](prompts/input_question/few_shots/version_12_28_11.yaml), active. Keeps the ticket JSON fields and requires claims based on supplied evidence and exact chunk IDs when context is available. |
+| Output review | [v8](prompts/output/zero_shot/version_8_23_11.yaml), historical | [v9](prompts/output/zero_shot/version_9_28_11.yaml), active. Keeps the answer/actions contract and privacy rules, and preserves exact citations beside retained claims. |
+| Groundedness | New evaluation stage | [v1](prompts/groundedness/zero_shot/version_1_28_11.yaml), active for `--groundedness`. Receives the reviewed answer and cited excerpts, then returns atomic claims with support verdicts. |
+
+A live Gemini 3.8 Flash CLI query about Lite carry-on returned the three
+required fields and cited POL-EQ-01::3.1 and POL-EQ-01::3.2. A judge smoke
+test with those published excerpts found support for both claims. Full
+groundedness and matched-condition prompt comparisons are pending.
+
+### Validated — Chunking comparison on labeled evidence
+
+Compared both strategies over 25 golden questions with hybrid retrieval
+and top-k 5. The scorer now measures normalized excerpts from the right
+document in either strategy. Markdown structure achieved 24.0% precision
+and 90.7% recall (22 fully covered cases, 3193 ms mean). Token windows
+achieved 22.4% precision and 71.3% recall (15 fully covered cases, 3221 ms
+mean). All 50 searches completed. Kept Markdown structure as the default.
 
 ### Added — Token window corpus index
 

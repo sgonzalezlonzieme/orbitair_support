@@ -146,7 +146,8 @@ class OpenAIClient(LLMClient):
         stage = {
             "moderation_output": "input", "eval_input_moderation": "input",
             "ticket_output": "generation", "eval_input_question": "generation",
-            "output_moderation": "output", "eval_output": "output",
+            "output_moderation": "output", "eval_output": "output", "eval_groundedness": "groundedness",
+            "eval_correctness": "correctness",
         }.get(request.text.format.name, "generation")
         record_openai_metrics(parsed, latency_s, stage=stage, instructions=request.instructions)
         usage = parsed.usage

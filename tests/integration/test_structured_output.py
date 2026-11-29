@@ -153,7 +153,7 @@ class StructuredOutputTests(unittest.TestCase):
         previous_handlers, previous_level = root.handlers[:], root.level
         try:
             with (
-                patch("sys.argv", ["main.py", *arguments]),
+                patch("sys.argv", ["main.py", "--legacy-output", *arguments]),
                 patch("sys.stdin", io.StringIO(user_input)),
                 redirect_stdout(stdout),
                 redirect_stderr(stderr),

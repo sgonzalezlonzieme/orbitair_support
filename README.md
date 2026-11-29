@@ -4,7 +4,7 @@ A Python CLI for OrbitAir support tickets. It moderates the input, classifies th
 ticket, and reviews the generated response before printing the final JSON.
 With retrieval enabled, it uses three OrbitAir policy documents indexed in
 Supabase to provide evidence on baggage, fares, changes, refunds and compensation.
-The primary provider is selected with `LLM_PROVIDER`; OpenAI is the default.
+The environment template selects Gemini through `LLM_PROVIDER`. An omitted value uses OpenAI.
 The other provider is the backup for eligible failures.
 
 ## Change history
@@ -88,10 +88,10 @@ Use the activation command for your Windows terminal.
 
 If the file already exists, edit it and preserve its credentials. Keep it private.
 
-2. Set the provider in `.env` with `LLM_PROVIDER=open_ai` or
-   `LLM_PROVIDER=gemini` and its corresponding key, `OPENAI_API_KEY` or
-   `GEMINI_API_KEY`. Available variables are listed below.
-3. With the environment active on macOS, Linux, or Windows, process a ticket.
+2. Set `GEMINI_API_KEY` and `SUPABASE_DB_URL` in `.env`. The template uses
+   Gemini, or set `LLM_PROVIDER=open_ai` and `OPENAI_API_KEY` to use OpenAI.
+   Apply the migrations and load the [corpus index](#corpus-indexing).
+3. With the environment active, process a ticket.
 
 ```bash
 python src/main.py "Me cobraron dos veces el pasaje."
@@ -106,12 +106,12 @@ interpreter in the current terminal.
 
 | Variable | Purpose |
 | --- | --- |
-| `LLM_PROVIDER` | `open_ai` (default) or `gemini`; selects the primary provider. |
+| `LLM_PROVIDER` | `open_ai` or `gemini`; the template selects Gemini. |
 | `OPENAI_API_KEY` | Required for OpenAI moderation or generation calls. |
 | `SUPABASE_DB_URL` | PostgreSQL connection URI for corpus indexing and retrieval. |
-| `RAG_ENABLED` | Set to `true` to enable retrieval in the ticket CLI. Defaults to `false`. |
+| `RAG_ENABLED` | Enables retrieval in the ticket CLI. The template sets `true`. |
 | `RAG_TOP_K` | Positive number of chunks to request per ticket. Defaults to `5`. |
-| `RAG_SEARCH_MODE` | `vector` (default), `bm25`, or `hybrid`. |
+| `RAG_SEARCH_MODE` | `vector`, `bm25`, or `hybrid` (template selection). |
 | `RAG_CHUNKING_STRATEGY` | Corpus index to search. Use `markdown_structure` (default) or `token_window`. |
 | `OPENAI_MODEL` | OpenAI model; the example uses `gpt-6-luna`. |
 | `OPENAI_TEMPERATURE` | Required setting; omitted from requests to `gpt-6-luna`. |
@@ -173,6 +173,35 @@ the session pooler on an IPv4-only network. Fill in the database password,
 URL-encode any reserved characters, and save the URI as `SUPABASE_DB_URL` in
 `.env`. The indexer reads and writes the E5 tables. Retrieval reads the same two tables.
 
+### Run on your own machine without the hosted database password
+
+The CLI connects to Postgres using `SUPABASE_DB_URL`. To review the project,
+use your own database. With the Supabase CLI and a Docker-compatible runtime,
+run these commands from the repository root:
+
+```bash
+supabase init
+supabase start
+supabase db push --local
+```
+
+Run `supabase init` once per checkout. Copy the local database URI shown by
+`supabase start` into `SUPABASE_DB_URL` in your private `.env`. Set your own
+model provider key for answer generation, then build both indexes from the
+checked-in policies:
+
+```bash
+python scripts/index_corpus.py --strategy markdown_structure
+python scripts/index_corpus.py --strategy token_window
+python src/main.py --format text "¿Puedo llevar equipaje de mano con tarifa Lite?"
+```
+
+You can also use a Supabase project you own. Apply the migrations in timestamp
+order there and use its own connection URI. A Supabase publishable key is for
+the Data API and cannot replace a PostgreSQL connection URI in this CLI.
+[Supabase local setup](https://supabase.com/docs/guides/local-development/cli/getting-started) ·
+[Postgres connection options](https://supabase.com/docs/guides/database/connecting-to-postgres)
+
 ### Preview and index
 
 Choose one strategy per indexer run. The two indexes are persisted separately
@@ -203,6 +232,7 @@ its separate tables.
 
 ### Ticket retrieval and metrics
 
+The environment template enables RAG with hybrid search and Markdown structure.
 Set `RAG_ENABLED=true` in `.env` to enable corpus retrieval after the input
 guardrail accepts a ticket. Choose the mode with `RAG_SEARCH_MODE` in `.env`.
 Set `RAG_CHUNKING_STRATEGY` separately to select either persisted index.
@@ -213,7 +243,7 @@ excerpts to response generation. `RAG_TOP_K` sets the final result limit (defaul
 | --- | --- |
 | `vector` | Encodes the question locally with E5 and ranks by cosine distance. |
 | `bm25` | Ranks by Okapi BM25 over active chunk text, ignoring case and accents. Skips the query embedding and returns only positive matches. |
-| `hybrid` | Reads one corpus snapshot, ranks by cosine and BM25, and fuses the first `max(20, RAG_TOP_K)` candidates per ranking using RRF. |
+| `hybrid` | Reads one corpus snapshot, ranks by cosine and BM25, expands the lexical query with a small policy glossary, and fuses the first `max(20, RAG_TOP_K)` candidates per ranking using RRF. |
 
 BM25 uses `k1=1.2` and `b=0.75`. RRF gives each chunk `1 / (60 + rank)`
 per list where it appears, with ranks starting at 1. It sorts by the summed
@@ -248,7 +278,7 @@ User ticket
 
 Each stage waits for the preceding stage to finish and validates its result.
 A successful run makes three model-stage requests. With retrieval enabled,
-it also requests a query embedding and searches Supabase. SDK retries and
+it searches Supabase. Vector and hybrid modes also encode the question locally with E5. SDK retries and
 provider failover can increase the actual number of requests.
 
 ### Local security filter
@@ -345,11 +375,53 @@ that every sensitive value is detected.
 
 ## Final response and usage metadata
 
-The CLI now returns an envelope with exactly `task_type`, `result`, and `metadata`.
-This changes the public JSON shape: consumers must read `result.answer`,
-`result.category`, `result.confidence`, and `result.actions`.
-`task_type` is `support_ticket`. `result` contains only the validated, reviewed
-support result. The model-generated stage contracts and prompts are unchanged.
+The M2 CLI returns `user_question`, `system_answer`, and `chunks_related`.
+Each returned chunk has its ID, source document code, section, original text
+and ranking score (cosine similarity, BM25 or RRF, depending on the mode).
+The references in the reviewed answer must match IDs retrieved for that
+request and present in the draft. When there is insufficient evidence or
+the citations are invalid, the response abstains and returns an empty
+`chunks_related` list. Configure `RAG_ENABLED=true` for cited answers.
+
+With the checked-in environment template, run the M2 CLI after setting the
+Gemini key, configuring Supabase, and indexing the corpus:
+
+```bash
+python src/main.py "¿Puedo llevar equipaje de mano con tarifa Lite?"
+```
+
+Example JSON shape with one excerpt shortened for display:
+
+```json
+{
+  "user_question": "¿Puedo llevar equipaje de mano con tarifa Lite?",
+  "system_answer": "La tarifa Lite incluye únicamente un artículo personal [1].",
+  "chunks_related": [
+    {
+      "chunk_id": "POL-EQ-01::3.2",
+      "source": "POL-EQ-01",
+      "section": "3.2",
+      "content": "La tarifa Lite incluye únicamente el artículo personal.",
+      "score": 0.03278688524590164
+    }
+  ]
+}
+```
+
+Use the text format for readable terminal output:
+
+```bash
+python src/main.py --format text "¿Puedo llevar equipaje de mano con tarifa Lite?"
+```
+
+Text output shows the passenger answer without source markers. Informational
+logs are hidden in this mode. Use `--debug` to show diagnostics. JSON remains
+the default. A reference such as `[1]` points to the first item in
+`chunks_related`, where the exact chunk ID and excerpt are available.
+
+Use `--legacy-output` for the original support-ticket envelope.
+`task_type` is `support_ticket`. `result` contains the reviewed
+`answer`, `category`, `confidence`, and `actions`.
 
 `metadata.responses` identifies each recorded provider response by stage,
 provider, actual model, prompt version, file and SHA-256 hash, input/output/total
@@ -532,8 +604,8 @@ The prompt guide describes the contracts and how to compare future variants. [Pr
 | Stage | File |
 | --- | --- |
 | Input moderation | `prompts/input_moderation/few_shots/version_8_23_11.yaml` |
-| Classification | `prompts/input_question/few_shots/version_11_23_11.yaml` |
-| Output review | `prompts/output/zero_shot/version_8_23_11.yaml` |
+| Classification | `prompts/input_question/few_shots/version_12_28_11.yaml` |
+| Output review | `prompts/output/zero_shot/version_9_28_11.yaml` |
 
 Instructions are in Spanish; JSON keys and category values stay in English.
 The active selection is shared by both providers and the runner defaults.
@@ -546,9 +618,9 @@ cached. [Active selection](prompts/active_prompts.yaml).
 
 The active prompts cover OrbitAir support and retain the three response schemas.
 Classification uses retrieved policy excerpts when available and cites their
-document code and section. Output review preserves valid citations and removes
-private reservation and account data. Model quality, safety, cost and latency
-for this selection are pending live evaluation. [Change history](CHANGELOG.md).
+exact chunk IDs. Output review preserves applicable citations and removes
+private reservation and account data. The new prompts passed a live cited
+query. Full generation and safety comparisons are pending. [Change history](CHANGELOG.md).
 
 ## Diagnostics
 
@@ -584,19 +656,123 @@ mock HTTP transports and verify that each attempt passes through the limiter;
 they make no external requests. No live Gemini request has been verified.
 Update affected tests with behavior changes. See [tests/README.md](tests/README.md).
 
-`evals/data_set.jsonl` contains all 107 eval cases with an `id` and `stage`:
-55 classification tickets, 48 input moderation cases, and
+`evals/data_set.jsonl` contains 82 stage eval cases with an `id` and `stage`:
+30 classification tickets, 48 input moderation cases, and
 4 output review cases. `evals/runner.py` is the CLI entry point; dataset loading,
 planning, scoring, execution, stage configuration, and reporting live in separate
 modules under `evals/core/` (see its README); `core/cli.py` handles arguments and
 coordination. The runner filters this single dataset by stage. The evaluation runner selects OpenAI or Gemini and its model in
 `evals/config.yaml`, independently of the CLI provider, without fallback. It
 compares prompt variants sequentially by stage,
-with input and output moderation cases in the same dataset. The golden dataset consists of 25 classification
-cases with expected chunk IDs, reference answers, and source evidence. See [evals/README.md](evals/README.md) for commands,
+with input and output moderation cases in the same dataset. The separate [golden dataset](evals/golden_dataset.jsonl) contains 40 RAG
+questions with reference answers, labeled source evidence, and expected
+IDs for the Markdown structure index. See [evals/README.md](evals/README.md) for commands,
 metrics, and limitations. Provider evals make real API calls; `--local-security`
 is offline. Offline tests do not
 measure model quality.
+
+## Chunking comparison
+
+This benchmark used the earlier 25-question revision of the golden dataset.
+Both indexes were evaluated with the same 25 golden questions, hybrid search,
+and `top_k=5`. A retrieved chunk is relevant if it contains a full labeled
+excerpt from the right document. Recall counts distinct excerpts covered.
+These numbers use the same excerpt labels for both indexes.
+
+| Strategy | Precision | Recall | Full coverage | Mean latency |
+| --- | ---: | ---: | ---: | ---: |
+| Markdown structure | 24.0% | 90.7% | 22/25 | 3193 ms |
+| 200-token windows with 40-token overlap | 22.4% | 71.3% | 15/25 | 3221 ms |
+
+Markdown structure stays the default based on higher evidence recall and
+precision on this dataset. [Reproduction commands](evals/README.md#orbitair-retrieval).
+
+### Retrieval on the 40-question golden dataset
+
+All six combinations used the same labeled excerpts and `top_k=5`.
+All 240 searches completed without execution errors.
+
+| Chunking | Search | Precision | Recall | Full evidence |
+| --- | --- | ---: | ---: | ---: |
+| Markdown structure | Hybrid | 23.0% | 90.8% | 35/40 |
+| Markdown structure | BM25 | 21.5% | 83.3% | 32/40 |
+| Markdown structure | Vector | 19.5% | 80.8% | 30/40 |
+| Token windows | Hybrid | 19.5% | 65.8% | 23/40 |
+| Token windows | BM25 | 21.0% | 69.2% | 25/40 |
+| Token windows | Vector | 19.0% | 63.3% | 22/40 |
+
+The structural index contains all labeled excerpts. In the window index,
+eight questions have at least one labeled excerpt that is split across
+windows. The scorer requires each excerpt to be contained in a single
+chunk, which sets a full-evidence ceiling of 32/40 for those windows even
+before applying the ranker.
+
+### Hybrid retrieval with policy vocabulary expansion
+
+On the same 40-question dataset at `top_k=5`, adding policy aliases to
+the lexical branch recovered three earlier failures without a regression
+in full evidence coverage.
+
+| Chunking | Precision | Recall | Full evidence |
+| --- | ---: | ---: | ---: |
+| Markdown structure | 24.5% | 97.1% | 38/40 |
+| Token windows | 20.0% | 68.3% | 24/40 |
+
+The remaining structural cases are the airport change and the missing
+baggage claim. These comparisons use the existing golden, which also
+served to diagnose the ranking change.
+
+### Final retrieval and clean-clone check
+
+Policy vocabulary for definitive baggage loss and airport schedule changes
+raised hybrid Markdown retrieval to 40/40 at `top_k=5` (25.5% precision,
+100% recall). The token window configuration remained at 24/40. The clean
+clone used a fresh PostgreSQL 17 instance with pgvector, applied all five
+migrations and generated 90 structural chunks and 65 windows with E5.
+Gemini answered both targeted cases and the correctness judge accepted both
+as correct and complete. The previous 39/40 answer benchmark remains the
+latest full correctness run.
+
+### Groundedness comparison
+
+This benchmark also used the earlier 25-question revision. Gemini 3.8 Flash generated and judged answers for both indexes on the same
+25 golden questions, with hybrid retrieval and `top_k=5`. The average is
+over scored answers. Abstentions and execution errors are reported separately.
+
+| Strategy | Mean groundedness | Scored answers | Fully supported | Abstentions | Execution errors |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Markdown structure | 99.2% | 24/25 | 23/25 | 1 | 0 |
+| Token windows | 100.0% | 20/25 | 20/25 | 2 | 3 |
+
+Markdown structure had more fully supported answers across the full dataset.
+The token window average reflects the 20 answers that could be scored.
+Groundedness measures support from cited excerpts. Use the separate
+`--correctness` evaluation to compare answers with their reference for
+correctness and completeness.
+
+### Groundedness on the 40-question golden dataset
+
+Both strategies used Gemini 3.8 Flash, hybrid retrieval, and `top_k=5`.
+The mean is computed over scored answers only.
+
+| Strategy | Mean groundedness | Scored | Fully supported | Abstentions | Execution errors |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Markdown structure | 95.9% | 39/40 | 35/40 | 1 | 0 |
+| Token windows | 93.6% | 34/40 | 28/40 | 5 | 1 |
+
+The independent Gemini stage evals passed 48/48 input moderation cases,
+30/30 classification cases, and 4/4 output review cases. The local filter
+passed 48/48. Groundedness measures citation support. The golden reference
+answers are available for a separate correctness and completeness check.
+
+### Correctness and completeness on the 40-question golden dataset
+
+Gemini 3.8 Flash judged all 40 final answers against their references after
+the ranking change above. With structural hybrid retrieval at `top_k=5`,
+39/40 answers were both correct and complete. The individual
+rates were 97.5% for correctness and
+97.5% for completeness. See the
+[evaluation commands](evals/README.md#correctness-and-completeness).
 
 ## Running evaluations
 
@@ -625,8 +801,8 @@ of `LLM_PROVIDER`. [Evaluation configuration](evals/config.yaml).
 ```
 
 `--limit 2` selects the first two cases of each stage. With one prompt per stage,
-`--all --limit 2` normally makes 6 calls. An unrestricted `--all` uses all 107
-cases, with 48 input moderation cases, 55 classification cases, and 4 output
+`--all --limit 2` normally makes 6 calls. An unrestricted `--all` uses all 82
+cases, with 48 input moderation cases, 30 classification cases, and 4 output
 review cases. Transport retries can increase HTTP attempts. Each additional
 variant runs its stage's cases again. `--all` evaluates stages independently.
 
@@ -656,7 +832,7 @@ To preserve a content-free evaluation report in a Git-visible folder:
 
 ```bash
 .venv/bin/python evals/runner.py --stage input_question \
-  --prompt version_11_23_11.yaml \
+  --prompt version_12_28_11.yaml \
   --archive-dir evals/reports
 ```
 

@@ -26,13 +26,14 @@ class TerminalFormatter(logging.Formatter):
         return f"{header}\n{indent(super().format(record), '  ')}"
 
 
-def configure_logging(debug: bool = False) -> None:
+def configure_logging(debug: bool = False, *, quiet: bool = False) -> None:
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(
         TerminalFormatter(use_color=sys.stderr.isatty() and "NO_COLOR" not in os.environ)
     )
+    level = logging.WARNING if quiet else logging.INFO
     logging.basicConfig(
-        level=logging.DEBUG if debug else logging.INFO,
+        level=logging.DEBUG if debug else level,
         handlers=[handler],
         force=True,
     )

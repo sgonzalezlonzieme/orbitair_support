@@ -68,3 +68,9 @@ When RAG is enabled, `retrieval.jsonl` logs the search mode, applicable cosine,
 BM25, and RRF scores, and requested and returned chunk counts,
 search and embedding latency in milliseconds (`*_ms`) and seconds (`*_s`),
 outcome, and ranked source identifiers. It omits ticket text, excerpts, and vectors. The file is ignored by Git.
+
+Groundedness judge usage is recorded separately in the ignored
+`metrics/groundedness.jsonl` file. Evaluation summaries go under `metrics/eval_runs/`.
+
+Correctness judge usage is recorded separately in the ignored
+`metrics/correctness.jsonl` file.

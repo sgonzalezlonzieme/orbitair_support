@@ -6,3 +6,5 @@ __pycache__/
 .runtime/
 metrics/eval_runs/
 metrics/retrieval.jsonl
+metrics/groundedness.jsonl
+metrics/correctness.jsonl

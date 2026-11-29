@@ -62,7 +62,7 @@ class MetricsTests(unittest.TestCase):
             for stage in metrics.STAGE_FILES:
                 metrics.record_openai_metrics(self.response(), 1, stage=stage)
             self.assertEqual({p.name for p in Path(directory).iterdir()},
-                             {'input_moderation.jsonl', 'input_question.jsonl', 'output_moderation.jsonl'})
+                             {'input_moderation.jsonl', 'input_question.jsonl', 'output_moderation.jsonl', 'groundedness.jsonl', 'correctness.jsonl'})
             for path in Path(directory).iterdir():
                 self.assertEqual(len(path.read_text().splitlines()), 1)
 
@@ -125,6 +125,7 @@ class GeminiMetricsTests(unittest.TestCase):
         from clients.gemini.settings import GeminiSettings
         from clients.errors import ProviderUnavailableError
         from entities.ticket_contracts import TicketOutput
+        from evals.core.groundedness import GroundednessJudgment
         with tempfile.TemporaryDirectory() as directory, \
              patch.object(metrics, 'METRICS_DIR', Path(directory)), \
              patch('clients.gemini.gemini_client.dotenv_values', return_value={'GEMINI_API_KEY': 'test'}), \
@@ -139,6 +140,14 @@ class GeminiMetricsTests(unittest.TestCase):
             client.moderate_input('Ticket')
             client.generate('Ticket')
             client.moderate_output(TicketOutput(**ticket_output()))
+            client.generate_structured(
+                "Fixture", instructions="Judge", output_model=GroundednessJudgment,
+                schema_name="eval_groundedness",
+            )
+            client.generate_structured(
+                "Fixture", instructions="Judge", output_model=GroundednessJudgment,
+                schema_name="eval_correctness",
+            )
             for filename in metrics.STAGE_FILES.values():
                 rows = (Path(directory) / filename).read_text().splitlines()
                 self.assertEqual(len(rows), 1)
@@ -211,12 +220,12 @@ class ReadableMetricsTests(unittest.TestCase):
             first = metrics.record_openai_metrics(MetricsTests().response(), 1, stage='generation', instructions=active)
             second = metrics.record_gemini_metrics(GeminiMetricsTests().response(), 1, stage='generation',
                                                   requested_model='test', instructions=active)
-            self.assertEqual(first['prompt_file'], 'prompts/input_question/few_shots/version_11_23_11.yaml')
-            self.assertEqual(second['prompt_file'], 'prompts/input_question/few_shots/version_11_23_11.yaml')
+            self.assertEqual(first['prompt_file'], 'prompts/input_question/few_shots/version_12_28_11.yaml')
+            self.assertEqual(second['prompt_file'], 'prompts/input_question/few_shots/version_12_28_11.yaml')
             self.assertEqual(first['prompt_sha256'], hashlib.sha256(active.encode()).hexdigest())
             self.assertEqual(first['prompt_sha256'], second['prompt_sha256'])
-            self.assertEqual(first['system_prompt'], {'stage': 'input_question', 'version': 'version_11_23_11'})
-            self.assertEqual(second['system_prompt'], {'stage': 'input_question', 'version': 'version_11_23_11'})
+            self.assertEqual(first['system_prompt'], {'stage': 'input_question', 'version': 'version_12_28_11'})
+            self.assertEqual(second['system_prompt'], {'stage': 'input_question', 'version': 'version_12_28_11'})
             custom = metrics.record_openai_metrics(MetricsTests().response(), 1, stage='generation', instructions='custom')
             self.assertIsNone(custom['prompt_file'])
             self.assertEqual(custom['system_prompt'], {'stage': 'input_question', 'version': None})

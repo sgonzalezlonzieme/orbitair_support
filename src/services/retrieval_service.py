@@ -7,7 +7,7 @@ from time import perf_counter
 from clients.supabase.retrieval import find_similar_chunks, load_active_chunks
 from entities.chunking import STRUCTURE
 from entities.retrieval import RetrievedChunk
-from services.retrieval_ranking import fuse_rankings, rank_bm25
+from services.retrieval_ranking import expand_lexical_query, fuse_rankings, rank_bm25
 from utils.retrieval_metrics import record_retrieval
 
 logger = logging.getLogger(__name__)
@@ -28,7 +28,7 @@ def search_chunks(
     corpus = find_similar_chunks(db_url, vector, limit=None, strategy=strategy)
     candidates = max(20, limit)
     return fuse_rankings(
-        corpus[:candidates], rank_bm25(query, corpus)[:candidates], limit=limit
+        corpus[:candidates], rank_bm25(expand_lexical_query(query), corpus)[:candidates], limit=limit
     )
 
 

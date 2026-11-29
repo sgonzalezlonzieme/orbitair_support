@@ -19,7 +19,7 @@ class EvalRunnerTests(unittest.TestCase):
             cases = dataset.load_cases(runner.ROOT / 'evals' / config.dataset, stage)
             self.assertTrue(cases)
             self.assertTrue(all(case['stage'] == stage for case in cases))
-            self.assertEqual(len(cases), {'input_question': 55, 'input_moderation': 48, 'output': 4}[stage])
+            self.assertEqual(len(cases), {'input_question': 30, 'input_moderation': 48, 'output': 4}[stage])
 
     def test_golden_evidence_matches_the_corpus_and_current_chunks(self):
         from scripts.index_corpus import read_chunks
@@ -29,9 +29,11 @@ class EvalRunnerTests(unittest.TestCase):
             for source in (runner.ROOT / "corpus").glob("*.md")
             for chunk in read_chunks(source)
         }
-        cases = dataset.load_cases(runner.ROOT / "evals" / "data_set.jsonl", "input_question")
-        golden = [case for case in cases if "expected_chunk_ids" in case]
-        self.assertGreaterEqual(len(golden), 25)
+        golden = dataset.load_cases(runner.ROOT / "evals" / "golden_dataset.jsonl", "input_question")
+        normal = [json.loads(line) for line in (runner.ROOT / "evals" / "data_set.jsonl").read_text().splitlines()]
+        self.assertEqual(len(golden), 40)
+        self.assertTrue({case["id"] for case in normal}.isdisjoint(case["id"] for case in golden))
+        self.assertTrue(all("expected_evidence" not in case for case in normal))
         self.assertEqual(len({case["input"] for case in golden}), len(golden))
         self.assertTrue(
             {"direct", "paraphrase", "code", "near_distractor", "cross_document"}
@@ -150,6 +152,11 @@ class EvalRunnerTests(unittest.TestCase):
         case = {
             "id": "baggage", "input": "¿Cuánto equipaje incluye mi tarifa?",
             "expected_chunk_ids": ["POL-EQ-01::3.1", "POL-EQ-01::3.2"],
+            "question_type": "direct",
+            "expected_evidence": [
+                {"document_id": "POL-EQ-01", "text": "Una pieza de mano"},
+                {"document_id": "POL-EQ-01", "text": "Sin cargo"},
+            ],
         }
         with tempfile.TemporaryDirectory() as directory, \
              patch.object(retrieval, "load_cases", return_value=[case]), \
@@ -157,10 +164,10 @@ class EvalRunnerTests(unittest.TestCase):
                  "SUPABASE_DB_URL": "test",
              }), \
              patch.object(retrieval, "embed_query", return_value=[1.0]), \
-             patch.object(retrieval, "search_chunks", return_value=[Mock(id="POL-EQ-01::3.1")]) as search, \
+             patch.object(retrieval, "search_chunks", return_value=[Mock(id="POL-EQ-01::token_window::000", document_id="POL-EQ-01", text="UNA PIEZA\nDE MANO")]) as search, \
              patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()):
-            self.assertEqual(runner.main(["--retrieval", "--top-k", "3", "--output-dir", directory]), 1)
-            search.assert_called_once_with("test", case["input"], [1.0], mode="vector", limit=3)
+            self.assertEqual(runner.main(["--retrieval", "--search-mode", "vector", "--chunking-strategy", "token_window", "--top-k", "3", "--output-dir", directory]), 1)
+            search.assert_called_once_with("test", case["input"], [1.0], mode="vector", limit=3, strategy="token_window")
             run_path = next(Path(directory).iterdir())
             summary = json.loads((run_path / "summary.json").read_text())["summaries"][0]
             results = (run_path / "results.jsonl").read_text()
@@ -172,6 +179,97 @@ class EvalRunnerTests(unittest.TestCase):
             self.assertIn("duration_ms", json.loads(results))
             self.assertIn("mean_duration_ms", (run_path / "comparison.csv").read_text())
             self.assertNotIn(case["input"], results)
+
+    def test_groundedness_judge_receives_answer_and_citations_only(self):
+        from entities.ticket_contracts import RagAnswer, RelatedChunk
+        from evals.core.groundedness import judge_answer
+
+        client = Mock()
+        client.generate_structured.return_value = ProviderResponse(
+            status="completed",
+            output_text='{"claims":[{"statement":"Tiene cargo","supported":true},{"statement":"USD 5","supported":false}]}',
+        )
+        answer = RagAnswer(
+            user_question="Pregunta privada", system_answer="Tiene cargo de USD 5 [1]",
+            chunks_related=[RelatedChunk(chunk_id="DOC::1", source="DOC", section="1", content="Hay cargo.", score=0.2)],
+        )
+        self.assertEqual(judge_answer(client, "judge instructions", answer), (1, 2))
+        call = client.generate_structured.call_args
+        payload = json.loads(call.args[0])
+        self.assertEqual(set(payload), {"system_answer", "chunks_related"})
+        self.assertEqual(payload["chunks_related"][0]["chunk_id"], "DOC::1")
+        self.assertEqual(payload["system_answer"], "Tiene cargo de USD 5 [DOC::1]")
+        self.assertEqual(call.kwargs["schema_name"], "eval_groundedness")
+
+    def test_groundedness_runner_reports_scored_and_abstained_cases(self):
+        from entities.ticket_contracts import RagAnswer, RelatedChunk
+        from evals.core import groundedness
+
+        cited = RagAnswer(
+            user_question="Pregunta de prueba", system_answer="Incluye artículo personal [DOC::1].",
+            chunks_related=[RelatedChunk(chunk_id="DOC::1", source="DOC", section="1", content="Incluye artículo personal.", score=0.2)],
+        )
+        abstention = RagAnswer(user_question="Otra pregunta", system_answer="Sin evidencia.", chunks_related=[])
+        cases = [
+            {"id": "first", "input": cited.user_question, "expected_evidence": [True]},
+            {"id": "second", "input": abstention.user_question, "expected_evidence": [True]},
+        ]
+        client = Mock()
+        service = Mock()
+        service.answer_question.side_effect = [cited, abstention]
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            groundedness, "load_cases", return_value=cases
+        ), patch.object(groundedness, "dotenv_values", return_value={"SUPABASE_DB_URL": "test"}), patch.object(
+            groundedness, "create_eval_client", return_value=client
+        ), patch.object(groundedness, "TicketService", return_value=service), patch.object(
+            groundedness, "judge_answer", return_value=(2, 2)
+        ) as judge, patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()):
+            self.assertEqual(runner.main([
+                "--groundedness", "--chunking-strategy", "token_window", "--output-dir", directory
+            ]), 1)
+            run_dir = next(Path(directory).iterdir())
+            report = json.loads((run_dir / "summary.json").read_text())
+            rows = (run_dir / "results.jsonl").read_text()
+            self.assertEqual(report["chunking_strategy"], "token_window")
+            summary = report["summaries"][0]
+            self.assertEqual((summary["scored"], summary["abstained"], summary["mean_groundedness"]), (1, 1, 1.0))
+            self.assertNotIn(cited.user_question, rows)
+            self.assertNotIn(cited.system_answer, rows)
+        judge.assert_called_once()
+        client.close.assert_called_once()
+
+    def test_correctness_requires_both_verdicts_and_keeps_the_reference_out_of_reports(self):
+        from entities.ticket_contracts import RagAnswer, RelatedChunk
+        from evals.core import groundedness
+
+        answer = RagAnswer(
+            user_question="Pregunta de prueba", system_answer="Tiene cargo [1].",
+            chunks_related=[RelatedChunk(chunk_id="DOC::1", source="DOC", section="1", content="Hay cargo.", score=0.2)],
+        )
+        reference = "Hay un cargo de USD 5."
+        cases = [{"id": "partial", "input": answer.user_question, "expected_evidence": [True], "expected_answer": reference}]
+        client = Mock()
+        client.generate_structured.return_value = ProviderResponse(
+            status="completed", output_text='{"correct":true,"complete":false}'
+        )
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            groundedness, "load_cases", return_value=cases
+        ), patch.object(groundedness, "dotenv_values", return_value={"SUPABASE_DB_URL": "test"}), patch.object(
+            groundedness, "create_eval_client", return_value=client
+        ), patch.object(
+            groundedness, "TicketService", return_value=Mock(answer_question=Mock(return_value=answer))
+        ), patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()):
+            self.assertEqual(runner.main(["--correctness", "--output-dir", directory]), 1)
+            run_dir = next(Path(directory).iterdir())
+            summary = json.loads((run_dir / "summary.json").read_text())["summaries"][0]
+            rows = (run_dir / "results.jsonl").read_text()
+            self.assertEqual((summary["correctness_rate"], summary["completeness_rate"], summary["passed"]), (1, 0, 0))
+            self.assertNotIn(reference, rows)
+            self.assertNotIn(answer.system_answer, rows)
+        call = client.generate_structured.call_args
+        self.assertEqual(json.loads(call.args[0]), {
+            "question": answer.user_question, "answer": answer.system_answer, "expected_answer": reference,
+        })
 
     def test_invalid_options_do_not_initialize_client(self):
         with patch.object(providers, 'OpenAIClient') as factory, patch('sys.stderr', io.StringIO()):

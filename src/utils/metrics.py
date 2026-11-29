@@ -12,7 +12,8 @@ from utils.usage import capture_usage
 
 ROOT = Path(__file__).resolve().parents[2]
 METRICS_DIR = ROOT / "metrics"
-STAGE_FILES = {"input": "input_moderation.jsonl", "generation": "input_question.jsonl", "output": "output_moderation.jsonl"}
+STAGE_FILES = {"input": "input_moderation.jsonl", "generation": "input_question.jsonl", "output": "output_moderation.jsonl",
+               "groundedness": "groundedness.jsonl", "correctness": "correctness.jsonl"}
 PRICING_PATH = ROOT / "pricing" / "openai.json"
 GEMINI_PRICING_PATH = ROOT / "pricing" / "gemini.json"
 logger = logging.getLogger(__name__)
@@ -90,7 +91,8 @@ def _readable_metrics(record):
 
 
 def _prompt_metadata(stage, instructions):
-    folder = {"input": "input_moderation", "generation": "input_question", "output": "output"}[stage]
+    folder = {"input": "input_moderation", "generation": "input_question", "output": "output",
+              "groundedness": "groundedness", "correctness": "correctness"}[stage]
     metadata = {
         "system_prompt": {"stage": folder, "version": None},
         "prompt_file": None, "prompt_sha256": None,
